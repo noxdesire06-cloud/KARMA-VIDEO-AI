@@ -34,9 +34,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tiggy.qwenimage.QwenUiState
 import com.tiggy.qwenimage.QwenViewModel
@@ -109,24 +111,46 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
         return
     }
 
+    val view = LocalView.current
+    SideEffect {
+        ViewCompat.getWindowInsetsController(view)?.apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
+
     MaterialTheme(colorScheme = StudioColors) {
         Scaffold(
             containerColor = StudioColors.background,
             bottomBar = {
-                NavigationBar(containerColor = StudioColors.surface, tonalElevation = 0.dp) {
-                    StudioTab.entries.forEach { item ->
-                        NavigationBarItem(
-                            selected = tab == item,
-                            onClick = { tab = item; selectedId = null },
-                            icon = { Icon(item.icon, contentDescription = null) },
-                            label = { Text(item.title, maxLines = 1) },
-                            alwaysShowLabel = true,
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = StudioColors.onPrimary,
-                                indicatorColor = StudioColors.primary,
-                                selectedTextColor = StudioColors.onSurface
+                Column {
+                    if (tab == StudioTab.Create) {
+                        Surface(color = StudioColors.background, modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
+                                    CreateControls(state, viewModel, profile, { tab = StudioTab.Models }, { message = it })
+                                }
+                            }
+                        }
+                    }
+                    NavigationBar(containerColor = StudioColors.surface, tonalElevation = 0.dp) {
+                        StudioTab.entries.forEach { item ->
+                            NavigationBarItem(
+                                selected = tab == item,
+                                onClick = { tab = item; selectedId = null },
+                                icon = { Icon(item.icon, contentDescription = null) },
+                                label = { Text(item.title, maxLines = 1) },
+                                alwaysShowLabel = true,
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = StudioColors.onPrimary,
+                                    indicatorColor = StudioColors.primary,
+                                    selectedTextColor = StudioColors.onSurface
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -147,8 +171,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         when (tab) {
                             StudioTab.Create -> CreatePage(
                                 state, viewModel, profile, { profile = it },
-                                { tab = StudioTab.Models }, { tab = StudioTab.Results },
-                                { message = it }
+                                { tab = StudioTab.Results }, { message = it }
                             )
                             StudioTab.Results -> ResultsPage(
                                 state, selected, exporting, onSelect = { selectedId = it },
@@ -236,14 +259,11 @@ private fun CreatePage(
     viewModel: QwenViewModel,
     profile: KarmaVideoProfile,
     onProfile: (KarmaVideoProfile) -> Unit,
-    onModels: () -> Unit,
     onResults: () -> Unit,
     onMessage: (String) -> Unit
 ) {
-    val context = LocalContext.current
     val settings = state.videoSettings
     val task = state.videoTask
-    val ready = state.wanModelStatus?.ready == true
     val allowEdit = !task.running
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.setVideoInputImage(uri)
@@ -310,6 +330,27 @@ private fun CreatePage(
             Text("Vérifie le mouvement avec un essai très court.", style = MaterialTheme.typography.bodySmall)
         }
     }
+    if (!task.running && task.error != null) {
+        Text("La génération a échoué.", color = StudioColors.error)
+        TextButton(onClick = { onMessage(task.error) }) { Text("Détail de l’erreur") }
+    }
+    if (!task.running && task.resultPath != null) {
+        OutlinedButton(onResults, modifier = Modifier.fillMaxWidth()) { Text("Voir le résultat") }
+    }
+}
+
+@Composable
+private fun CreateControls(
+    state: QwenUiState,
+    viewModel: QwenViewModel,
+    profile: KarmaVideoProfile,
+    onModels: () -> Unit,
+    onMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val settings = state.videoSettings
+    val task = state.videoTask
+    val ready = state.wanModelStatus?.ready == true
     when {
         task.running -> {
             val progress = task.progress
@@ -336,13 +377,6 @@ private fun CreatePage(
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
         ) { Text("Générer la vidéo", fontWeight = FontWeight.Bold) }
     }
-    if (!task.running && task.error != null) {
-        Text("La génération a échoué.", color = StudioColors.error)
-        TextButton(onClick = { onMessage(task.error) }) { Text("Détail de l’erreur") }
-    }
-    if (!task.running && task.resultPath != null) {
-        OutlinedButton(onResults, modifier = Modifier.fillMaxWidth()) { Text("Voir le résultat") }
-    }
 }
 
 @Composable
@@ -358,7 +392,7 @@ private fun ResultsPage(
         Panel {
             TextButton(onClick = { onSelect(null) }) { Text("Retour aux résultats") }
             StudioPlayer(selected.videoPath, Modifier.fillMaxWidth().height(330.dp))
-            Text("${selected.resolution} · ${selected.fps} i/s", style = MaterialTheme.typography.bodySmall)
+            Text(videoDetails(selected), style = MaterialTheme.typography.bodySmall)
             Button(onClick = { onExport(selected) }, enabled = !exporting, modifier = Modifier.fillMaxWidth()) {
                 Text(if (exporting) "Export en cours…" else "Enregistrer le MP4")
             }
@@ -378,7 +412,7 @@ private fun ResultsPage(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(video.prompt, maxLines = 2, style = MaterialTheme.typography.titleSmall)
-                        Text("${video.resolution} · ${video.fps} i/s",
+                        Text(videoDetails(video),
                             style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
                     }
                 }
@@ -391,6 +425,9 @@ private fun ResultsPage(
         }
     }
 }
+
+private fun videoDetails(video: VideoItem): String =
+    if (video.fps > 0) "${video.resolution} · ${video.fps} i/s" else video.resolution
 
 @Composable
 private fun StudioImage(uri: Uri?, description: String?, modifier: Modifier, scale: ContentScale) {

@@ -91,6 +91,7 @@ tap_text 'Show roots'
 tap_text 'Downloads'
 tap_text 'karma-photo.png'
 tap_text 'Changer la photo' check
+tap_text 'Installer le moteur local' check
 adb exec-out screencap -p > "$out/photo.png"
 tap_text 'Résultats'
 tap_text 'Tes vidéos' check
