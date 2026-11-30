@@ -8,7 +8,7 @@ on:
       - '.github/workflows/native-core.yml'
 concurrency:
   group: karma-native-core
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,6 +38,27 @@ jobs:
       - name: Test and assemble
         working-directory: native
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - name: Verify native APK contents and Android identity
+        run: |
+          APK=native/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
+          grep -q "package: name='ai.karma.video'" apk-badging.txt
+          grep -q "launchable-activity: name='ai.karma.video.MainActivity'" apk-badging.txt
+          python3 - <<'PY'
+          import zipfile, struct
+          with zipfile.ZipFile("native/app/build/outputs/apk/debug/app-debug.apk") as z:
+              assert z.testzip() is None
+              names = z.namelist()
+              assert "assets/wan_video.json" in names
+              libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
+              assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs)
+              assert any(n.endswith("/libsd_jni.so") for n in libs)
+              for n in libs:
+                  h = z.read(n)[:64]
+                  assert h[:4] == b"\x7fELF" and h[4] == 2 and struct.unpack_from("<H", h, 18)[0] == 183, n
+              print("Verified ARM64 ELF libraries:", *libs, sep="\n")
+          PY
       - name: Package single APK
         run: |
           mkdir -p dist
