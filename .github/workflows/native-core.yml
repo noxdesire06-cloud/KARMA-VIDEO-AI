@@ -28,6 +28,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v4
       - name: Check integration script
         run: python3 -m py_compile scripts/integrate_omni.py
@@ -41,6 +42,9 @@ jobs:
           git -C native apply "$PWD/patches/wan-pack-import.patch" "$PWD/patches/wan-mp4-export.patch"
           git -C native apply "$PWD/patches/wan-pack-reuse.patch"
           python3 scripts/integrate_omni.py . native
+      - name: Use the Google-hosted mirror for pinned Maven Central dependencies
+        run: |
+          sed -i '/mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' native/settings.gradle
       - uses: actions/cache@v4
         id: native-libs
         with:
