@@ -1,0 +1,23 @@
+name: Stage verified WAN decoder
+on:
+  push:
+    branches: [transfer/wan-decoder-2-2]
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and encrypt the upstream decoder
+        run: |
+          curl -fsSL --retry 2 --max-time 75 -o taew2_2.safetensors 'https://huggingface.co/lightx2v/Autoencoders/resolve/b42886995deccb94b8c65b7c89e7eaf1fd95e0a9/taew2_2.safetensors'
+          printf '%s  %s\n' 5243c5c9d77ecf2d74800d672bac3678c0d72462899f1b3b10aa1bbc11eae461 taew2_2.safetensors | sha256sum -c
+          openssl cms -encrypt -binary -aes256 -in taew2_2.safetensors -outform DER -out decoder.cms .github/decoder-transfer-certificate.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wan-decoder-transfer
+          path: decoder.cms
+          retention-days: 1
+          if-no-files-found: error
