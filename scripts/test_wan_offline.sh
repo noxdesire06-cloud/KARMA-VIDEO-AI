@@ -46,7 +46,7 @@ sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     "$cli" -M vid_gen \
     --diffusion-model "$models/Wan2_2-TI2V-5B-Turbo-Q4_0.gguf" \
     --t5xxl "$models/umt5-xxl-encoder-Q3_K_S.gguf" \
-    --taesd "$models/taew2_2.safetensors" --backend cpu --offload-to-cpu \
+    --taesd "$models/taew2_2.safetensors" --backend cpu --params-backend disk --vae-tiling \
     -t 4 -W 256 -H 448 --video-frames 5 --fps 16 --steps 1 --seed 42 \
     --cfg-scale 1 --sampling-method euler --flow-shift 5 \
     -i "$output/reference.png" -p 'A colorful scene with distinct moving shapes.' \
