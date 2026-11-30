@@ -1,0 +1,406 @@
+diff --git a/app/src/main/java/com/tiggy/qwenimage/data/PackagedModelRepository.kt b/app/src/main/java/com/tiggy/qwenimage/data/PackagedModelRepository.kt
+index 9c7f2d6..6951ae4 100644
+--- a/app/src/main/java/com/tiggy/qwenimage/data/PackagedModelRepository.kt
++++ b/app/src/main/java/com/tiggy/qwenimage/data/PackagedModelRepository.kt
+@@ -11,8 +11,11 @@ import kotlinx.coroutines.withContext
+ import org.json.JSONArray
+ import org.json.JSONObject
+ import java.io.File
++import java.io.FileNotFoundException
+ import java.io.InputStream
+ import java.io.OutputStream
++import java.nio.file.Files
++import java.nio.file.StandardCopyOption
+ import java.security.MessageDigest
+ import kotlin.coroutines.CoroutineContext
+ import kotlin.coroutines.coroutineContext
+@@ -121,98 +124,94 @@ class PackagedModelRepository(
+ 
+     suspend fun importLocal(uris: List<Uri>, onProgress: (String, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+         val allowed = manifest.artifacts.map { it.path }.toSet()
+-        val files = mutableMapOf<String, Uri>()
++        val files = mutableMapOf<String, MutableList<Uri>>()
+         for (uri in uris) {
+             val name = DocumentFile.fromSingleUri(context, uri)?.name ?: continue
+-            if (name in allowed) {
+-                require(files.put(name, uri) == null) { context.getString(R.string.models_wan_duplicate, name) }
+-            }
++            val known = resolvePackName(name, allowed) ?: continue
++            files.getOrPut(known) { mutableListOf() }.add(uri)
+         }
+         require(files.isNotEmpty()) { context.getString(R.string.models_wan_pick_files) }
+         install(files, onProgress)
+     }
+ 
+-    private suspend fun install(localFiles: Map<String, Uri>?, onProgress: (String, Long, Long) -> Unit) {
++    private suspend fun install(localFiles: Map<String, List<Uri>>?, onProgress: (String, Long, Long) -> Unit) {
+         recoverBackup()
++        val total = manifest.totalBytes
++        if (verificationValid()) {
++            onProgress("Moteur déjà installé", total, total)
++            return
++        }
+         val staging = File(modelDir.parentFile, "${modelDir.name}.downloading")
+-        check(staging.isDirectory || staging.mkdirs()) { "无法创建 $displayName 暂存目录" }
++        val backup = File(modelDir.parentFile, "${modelDir.name}.backup")
++        check(modelDir.isDirectory || modelDir.mkdirs()) { "Impossible d’ouvrir le dossier du moteur." }
++        check(staging.isDirectory || staging.mkdirs()) { "Impossible d’ouvrir le dossier de reprise." }
+         val op = coroutineContext
+         val hubSettings = if (localFiles == null) hubPreferences.current() else null
++        onProgress("Vérification des fichiers déjà présents…", 0L, total)
+ 
+-        // Reuse already-complete files from existing modelDir into staging if present and valid.
+-        onProgress("检查本地已有文件…", 0L, manifest.totalBytes)
+-        val validPaths = mutableSetOf<String>()
+-        val reusableFromExisting = mutableListOf<PackagedModelArtifact>()
+-        val remaining = manifest.artifacts.sumOf { artifact ->
++        val missing = mutableListOf<PackagedModelArtifact>()
++        var remaining = 0L
++        for (artifact in manifest.artifacts) {
++            op.ensureActive()
++            val target = safeChild(modelDir, artifact.path)
+             val staged = safeChild(staging, artifact.path)
+-            val existing = safeChild(modelDir, artifact.path)
+-            when {
+-                matches(staged, artifact, op) -> {
+-                    validPaths += artifact.path
+-                    0L
+-                }
+-                matches(existing, artifact, op) -> {
+-                    reusableFromExisting += artifact
+-                    artifact.size
+-                }
+-                localFiles != null -> {
+-                    val part = File(staged.path + ".part")
+-                    if (matches(part, artifact, op)) {
+-                        if (staged.exists()) check(staged.delete())
+-                        check(part.renameTo(staged))
+-                        File(staged.path + ".resume").delete()
+-                        validPaths += artifact.path
+-                        0L
+-                    } else {
+-                        require(artifact.path in localFiles) { context.getString(R.string.models_wan_missing_file, artifact.path) }
+-                        val temp = File(staged.path + ".import")
+-                        if (temp.exists()) check(temp.delete())
+-                        artifact.size
+-                    }
+-                }
+-                else -> {
+-                    val part = File(staged.path + ".part")
+-                    val identity = File(staged.path + ".resume")
+-                    val resumeBytes = if (part.isFile && part.length() <= artifact.size &&
+-                        runCatching { identity.readText() }.getOrNull() == artifact.sha256
+-                    ) part.length() else 0L
+-                    artifact.size - resumeBytes
++            val part = File(staged.path + ".part")
++            val identity = File(staged.path + ".resume")
++            if (matches(target, artifact, op)) continue
++            val recovered = verifiedPackCandidate(
++                listOf(staged, part, safeChild(backup, artifact.path)), artifact, op
++            )
++            if (recovered != null) {
++                replacePackFile(recovered, target)
++                continue
++            }
++            missing += artifact
++            if (localFiles == null) {
++                discardInvalidPartial(part, identity, artifact)
++                remaining += artifact.size - part.length()
++            } else {
++                require(artifact.path in localFiles) {
++                    context.getString(R.string.models_wan_missing_file, artifact.path)
+                 }
++                val stale = File(target.path + ".import")
++                if (stale.isFile) check(stale.delete()) { "Impossible de libérer l’ancien fichier temporaire." }
++                remaining += artifact.size
+             }
+         }
+-        val available = StatFs(staging.path).availableBytes
+-        check(available >= remaining + RESERVE_BYTES) {
+-            "空间不足，还需 ${String.format(java.util.Locale.US, "%.2f", (remaining + RESERVE_BYTES) / 1_000_000_000.0)} GB 可用空间"
+-        }
+-        for (artifact in reusableFromExisting) {
+-            op.ensureActive()
+-            val staged = safeChild(staging, artifact.path)
+-            staged.parentFile?.mkdirs()
+-            safeChild(modelDir, artifact.path).copyTo(staged, overwrite = true)
+-            validPaths += artifact.path
+-        }
+ 
+-        val total = manifest.totalBytes
+-        var completed = 0L
+-        for (artifact in manifest.artifacts) {
++        if (missing.isNotEmpty()) {
++            val available = StatFs(staging.path).availableBytes
++            check(available >= remaining + RESERVE_BYTES) {
++                val gb = String.format(java.util.Locale.US, "%.2f", (remaining + RESERVE_BYTES) / 1_000_000_000.0)
++                "Espace nécessaire pour compléter le moteur : $gb Go disponibles."
++            }
++        }
++        var completed = total - missing.sumOf { it.size }
++        for (artifact in missing) {
+             op.ensureActive()
+-            val target = safeChild(staging, artifact.path)
+-            if (artifact.path !in validPaths) {
+-                val report: (Long) -> Unit = { done ->
+-                    onProgress(artifact.path.substringAfterLast('/'), completed + done, total)
+-                }
+-                if (localFiles == null) {
+-                    downloadArtifact(artifact, target, checkNotNull(hubSettings), op, report)
+-                } else {
+-                    importArtifact(artifact, target, localFiles.getValue(artifact.path), op, report)
+-                }
++            val target = safeChild(modelDir, artifact.path)
++            val report: (Long) -> Unit = { done ->
++                onProgress(artifact.path.substringAfterLast('/'), completed + done, total)
++            }
++            if (localFiles == null) {
++                downloadArtifact(artifact, safeChild(staging, artifact.path), target, checkNotNull(hubSettings), op, report)
++            } else {
++                importArtifact(artifact, target, localFiles.getValue(artifact.path), op, report)
+             }
+             completed += artifact.size
+             onProgress(artifact.path.substringAfterLast('/'), completed, total)
+         }
+-        onProgress("校验完整性", total, total)
+-        verifyDirectory(staging, op)
+-        activate(staging)
++        op.ensureActive()
++        recordVerification(modelDir)
++        // Remove only well-known legacy staging files and backups after a verified installation.
++        for (artifact in manifest.artifacts) {
++            val staged = safeChild(staging, artifact.path)
++            for (old in listOf(staged, File(staged.path + ".part"), File(staged.path + ".resume"),
++                File(staged.path + ".import"), safeChild(backup, artifact.path))) {
++                if (old.isFile) old.delete()
++            }
++        }
++        onProgress("Moteur prêt", total, total)
+     }
+ 
+     suspend fun verify(onProgress: (String) -> Unit = {}) = withContext(Dispatchers.IO) {
+@@ -237,28 +236,33 @@ class PackagedModelRepository(
+     private fun importArtifact(
+         artifact: PackagedModelArtifact,
+         target: File,
+-        uri: Uri,
++        sources: List<Uri>,
+         op: CoroutineContext,
+         onDone: (Long) -> Unit
+     ) {
+         target.parentFile?.let { check(it.isDirectory || it.mkdirs()) }
+         val temp = File(target.path + ".import")
+         try {
+-            val input = context.contentResolver.openInputStream(uri)
+-                ?: error(context.getString(R.string.models_wan_missing_file, artifact.path))
+-            val verified = input.use { source ->
+-                temp.outputStream().use { destination ->
+-                    copyPackagedModel(source, destination, artifact.size, artifact.sha256) { bytes ->
+-                        op.ensureActive()
+-                        onDone(bytes)
++            for (uri in sources) {
++                val input = try {
++                    context.contentResolver.openInputStream(uri)
++                } catch (_: FileNotFoundException) {
++                    null
++                } ?: continue
++                val verified = input.use { source ->
++                    temp.outputStream().use { destination ->
++                        copyPackagedModel(source, destination, artifact.size, artifact.sha256) { bytes ->
++                            op.ensureActive()
++                            onDone(bytes)
++                        }
+                     }
+                 }
++                if (verified) {
++                    replacePackFile(temp, target)
++                    return
++                }
+             }
+-            check(verified) { context.getString(R.string.models_wan_bad_file, artifact.path) }
+-            if (target.exists()) check(target.delete())
+-            check(temp.renameTo(target))
+-            File(target.path + ".part").delete()
+-            File(target.path + ".resume").delete()
++            error(context.getString(R.string.models_wan_bad_file, artifact.path))
+         } finally {
+             temp.delete()
+         }
+@@ -266,17 +270,15 @@ class PackagedModelRepository(
+ 
+     private fun downloadArtifact(
+         artifact: PackagedModelArtifact,
++        staged: File,
+         target: File,
+         hubSettings: HubSettings,
+         op: CoroutineContext,
+         onDone: (Long) -> Unit
+     ) {
+-        target.parentFile?.let { check(it.isDirectory || it.mkdirs()) { "无法创建子目录" } }
+-        val part = File(target.path + ".part")
+-        val identity = File(target.path + ".resume")
+-        if (part.length() > artifact.size || (part.isFile && runCatching { identity.readText() }.getOrNull() != artifact.sha256)) {
+-            if (part.exists()) check(part.delete()) { "无法清理失效续传文件" }
+-        }
++        staged.parentFile?.let { check(it.isDirectory || it.mkdirs()) }
++        val part = File(staged.path + ".part")
++        val identity = File(staged.path + ".resume")
+         identity.writeText(artifact.sha256)
+         ResumableHttpDownloader.download(
+             url = artifact.url,
+@@ -288,21 +290,12 @@ class PackagedModelRepository(
+         if (!matches(part, artifact, op)) {
+             part.delete()
+             identity.delete()
+-            error("${artifact.path} SHA-256 校验失败，请重新下载")
++            error("Empreinte SHA-256 incorrecte pour ${artifact.path}. Le fichier sera repris au prochain essai.")
+         }
+-        if (target.exists()) check(target.delete()) { "无法覆盖旧文件" }
+-        check(part.renameTo(target)) { "无法保存 ${artifact.path}" }
++        replacePackFile(part, target)
+         identity.delete()
+     }
+ 
+-    private fun verifyDirectory(root: File, op: CoroutineContext) {
+-        for (artifact in manifest.artifacts) {
+-            op.ensureActive()
+-            check(matches(safeChild(root, artifact.path), artifact, op)) { "${artifact.path} 校验失败" }
+-        }
+-        recordVerification(root)
+-    }
+-
+     private fun recordVerification(root: File) {
+         val json = JSONObject().put("modelId", manifest.modelId)
+         for (artifact in manifest.artifacts) {
+@@ -318,8 +311,7 @@ class PackagedModelRepository(
+         val target = File(root, ".verified.json")
+         val tmp = File(root, ".verified.json.tmp")
+         tmp.writeText(json.toString())
+-        if (target.exists()) target.delete()
+-        check(tmp.renameTo(target)) { "无法保存校验记录" }
++        replacePackFile(tmp, target)
+     }
+ 
+     private fun verificationValid(): Boolean = runCatching {
+@@ -334,24 +326,13 @@ class PackagedModelRepository(
+             }
+     }.getOrDefault(false)
+ 
+-    private fun activate(staging: File) {
+-        val backup = File(modelDir.parentFile, "${modelDir.name}.backup")
+-        if (backup.exists()) check(backup.deleteRecursively()) { "无法清理旧备份" }
+-        if (modelDir.exists()) check(modelDir.renameTo(backup)) { "无法备份现有模型" }
+-        if (!staging.renameTo(modelDir)) {
+-            if (backup.exists()) backup.renameTo(modelDir)
+-            error("无法启用 $displayName 模型")
+-        }
+-        backup.deleteRecursively()
+-    }
+-
+     private fun recoverBackup() {
+         val backup = File(modelDir.parentFile, "${modelDir.name}.backup")
+         if (!modelDir.exists() && backup.exists()) backup.renameTo(modelDir)
+     }
+ 
+     private fun matches(file: File, artifact: PackagedModelArtifact, op: CoroutineContext): Boolean =
+-        file.isFile && file.length() == artifact.size && ResumableHttpDownloader.sha256(file, op) == artifact.sha256
++        verifiedPackCandidate(listOf(file), artifact, op) != null
+ 
+     private fun safeChild(base: File, path: String): File {
+         require(ModelManifest.validPath(path))
+@@ -379,6 +360,36 @@ class PackagedModelRepository(
+     }
+ }
+ 
++internal fun resolvePackName(displayName: String, knownNames: Set<String>): String? {
++    if (displayName in knownNames) return displayName
++    val baseName = displayName.replace(Regex(""" \(\d+\)(?=\.[^./]+$|$)"""), "")
++    return baseName.takeIf { it in knownNames }
++}
++
++internal fun verifiedPackCandidate(
++    candidates: List<File>,
++    artifact: PackagedModelArtifact,
++    op: CoroutineContext
++): File? = candidates.firstOrNull { file ->
++    file.isFile && file.length() == artifact.size &&
++        ResumableHttpDownloader.sha256(file, op) == artifact.sha256
++}
++
++internal fun discardInvalidPartial(part: File, identity: File, artifact: PackagedModelArtifact) {
++    if (!part.exists()) return
++    val resumable = part.isFile && part.length() in 1 until artifact.size &&
++        runCatching { identity.readText() }.getOrNull() == artifact.sha256
++    if (!resumable) {
++        check(part.isFile && part.delete()) { "Impossible de reprendre le fichier ${artifact.path}." }
++    }
++}
++
++internal fun replacePackFile(verified: File, target: File) {
++    target.parentFile?.let { check(it.isDirectory || it.mkdirs()) }
++    check(!target.isDirectory) { "Un dossier occupe le nom ${target.name}. Les autres fichiers sont conservés." }
++    Files.move(verified.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
++}
++
+ internal fun copyPackagedModel(
+     source: InputStream,
+     destination: OutputStream,
+diff --git a/app/src/test/java/com/tiggy/qwenimage/data/PackagedModelReuseTest.kt b/app/src/test/java/com/tiggy/qwenimage/data/PackagedModelReuseTest.kt
+new file mode 100644
+index 0000000..1c357fa
+--- /dev/null
++++ b/app/src/test/java/com/tiggy/qwenimage/data/PackagedModelReuseTest.kt
+@@ -0,0 +1,53 @@
++package com.tiggy.qwenimage.data
++
++import java.io.File
++import kotlin.coroutines.EmptyCoroutineContext
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++
++class PackagedModelReuseTest {
++    @get:Rule
++    val folder = TemporaryFolder()
++    private val manifest = PackagedModelArtifact(
++        "weight.gguf", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", ""
++    )
++
++    @Test
++    fun reusesAnAlreadyCompletedPartialWithoutRequestingTheNetwork() {
++        val target = folder.newFile("weight.gguf").apply { writeText("old") }
++        val part = folder.newFile("weight.gguf.part").apply { writeText("abc") }
++        val verified = verifiedPackCandidate(listOf(target, part), manifest, EmptyCoroutineContext)
++        assertEquals(part, verified)
++        replacePackFile(checkNotNull(verified), target)
++        assertEquals("abc", target.readText())
++        assertFalse(part.exists())
++    }
++
++    @Test
++    fun retainsTrustedProgressAndDiscardsOnlyInvalidPartial() {
++        val part = folder.newFile("weight.gguf.part").apply { writeText("ab") }
++        val resume = folder.newFile("weight.gguf.resume").apply { writeText(manifest.sha256) }
++        discardInvalidPartial(part, resume, manifest)
++        assertEquals("ab", part.readText())
++        part.writeText("bad")
++        discardInvalidPartial(part, resume, manifest)
++        assertFalse(part.exists())
++        assertTrue(resume.isFile)
++    }
++
++    @Test
++    fun keepsAnExistingVerifiedFileAndRecognizesBrowserDuplicates() {
++        val target = folder.newFile("weight.gguf").apply { writeText("abc") }
++        val old = File(folder.root, "weight.gguf.part").apply { writeText("bad") }
++        assertEquals(target, verifiedPackCandidate(listOf(target, old), manifest, EmptyCoroutineContext))
++        assertEquals("abc", target.readText())
++        assertEquals(manifest.path, resolvePackName("weight (1).gguf", setOf(manifest.path)))
++        assertEquals(manifest.path, resolvePackName("weight.gguf (2)", setOf(manifest.path)))
++        assertNull(resolvePackName("other (1).gguf", setOf(manifest.path)))
++    }
++}

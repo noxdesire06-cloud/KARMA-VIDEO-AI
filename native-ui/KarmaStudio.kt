@@ -510,12 +510,18 @@ private fun ModelsPageKarma(state: QwenUiState, viewModel: QwenViewModel, onAdva
                 style = MaterialTheme.typography.bodySmall, color = StudioColors.secondary)
             if (state.wanModelStatus?.verified != true) {
                 OutlinedButton(viewModel::verifyWanModels, enabled = state.activeTask == null) { Text("Vérifier les fichiers") }
+                OutlinedButton(onClick = { notify(); viewModel.downloadWanModels() }, enabled = state.activeTask == null) {
+                    Text("Réparer le pack WAN")
+                }
+                OutlinedButton(onClick = { importPicker.launch(arrayOf("*/*")) }, enabled = state.activeTask == null) {
+                    Text("Importer les fichiers WAN")
+                }
             }
         } else {
             Button(
                 onClick = { notify(); viewModel.downloadWanModels() },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Télécharger WAN") }
+            ) { Text("Télécharger ou reprendre WAN") }
             OutlinedButton(onClick = { importPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Importer les fichiers WAN")
             }

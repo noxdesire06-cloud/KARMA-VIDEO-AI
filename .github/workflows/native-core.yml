@@ -7,6 +7,7 @@ on:
       - 'scripts/integrate_omni.py'
       - 'native-ui/**'
       - 'patches/wan-pack-import.patch'
+      - 'patches/wan-pack-reuse.patch'
       - 'patches/wan-mp4-export.patch'
       - '.github/workflows/native-core.yml'
       - 'app/src/main/assets/**'
@@ -38,6 +39,7 @@ jobs:
           git -C native submodule update --init --depth 1 third_party/stable-diffusion.cpp third_party/llama.cpp
           git -C native/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
           git -C native apply "$PWD/patches/wan-pack-import.patch" "$PWD/patches/wan-mp4-export.patch"
+          git -C native apply "$PWD/patches/wan-pack-reuse.patch"
           python3 scripts/integrate_omni.py . native
       - uses: actions/cache@v4
         id: native-libs
@@ -61,6 +63,18 @@ jobs:
           export JOBS=4
           bash scripts/build_sd_android.sh
           bash scripts/build_yue2_android.sh
+      - name: Provision the configured KARMA signing key
+        env:
+          KARMA_DEBUG_KEYSTORE_BASE64: ${{ secrets.KARMA_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$KARMA_DEBUG_KEYSTORE_BASE64" ]]; then
+            umask 077
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KARMA_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          else
+            echo "::notice::This build uses a temporary test signer. Stable update signing is not configured."
+          fi
       - name: Test and assemble
         working-directory: native
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
