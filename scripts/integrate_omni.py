@@ -39,3 +39,17 @@ edit(k, '        enableEdgeToEdge()', '        viewModel.setDomain(com.tiggy.qwe
 # Disable upstream self-update entry point at the manifest level: this APK uses KARMA releases.
 edit(m, '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />', '')
 print("KARMA native source merge prepared")
+
+# Conservative defaults for 12 GB-class devices; keep user controls available.
+v = app / "src/main/java/com/tiggy/qwenimage/data/VideoModels.kt"
+for old, new in [
+    ("val numFrames: Int = 25,", "val numFrames: Int = 5,"),
+    ("val width: Int = 480,", "val width: Int = 256,"),
+    ("val height: Int = 832,", "val height: Int = 448,"),
+    ('o.optInt("numFrames", 25)', 'o.optInt("numFrames", 5)'),
+    ('o.optInt("width", 480)', 'o.optInt("width", 256)'),
+    ('o.optInt("height", 832)', 'o.optInt("height", 448)'),
+]:
+    edit(v, old, new)
+vm = app / "src/main/java/com/tiggy/qwenimage/QwenViewModel.kt"
+edit(vm, ".getOrDefault(AppDomain.Conversation),", ".getOrDefault(AppDomain.VideoStudio),")
