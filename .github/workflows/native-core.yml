@@ -6,9 +6,14 @@ on:
     paths:
       - 'scripts/integrate_omni.py'
       - '.github/workflows/native-core.yml'
+      - 'app/src/main/assets/**'
+      - 'app/src/main/java/ai/karma/video/MainActivity.java'
 concurrency:
   group: karma-native-core
-  cancel-in-progress: false
+  cancel-in-progress: true
+env:
+  OMNI_REVISION: b2caa7ca50dfa3f33827f05e2ba251285d36d576
+  NDK_VERSION: 28.2.13676358
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,21 +25,38 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v4
+      - name: Check integration script
+        run: python3 -m py_compile scripts/integrate_omni.py
       - name: Fetch pinned upstream
         run: |
-          git clone https://github.com/Tiggy-Chan/omni-pocket.git native
-          git -C native checkout b2caa7ca50dfa3f33827f05e2ba251285d36d576
+          git init native
+          git -C native fetch --depth 1 https://github.com/Tiggy-Chan/omni-pocket.git "$OMNI_REVISION"
+          git -C native checkout --detach FETCH_HEAD
           git -C native submodule update --init --depth 1 third_party/stable-diffusion.cpp third_party/llama.cpp
           git -C native/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
           python3 scripts/integrate_omni.py . native
+      - uses: actions/cache@v4
+        id: native-libs
+        with:
+          path: |
+            native/app/src/main/jniLibs/arm64-v8a/libsd_jni.so
+            native/app/src/main/jniLibs/arm64-v8a/libyue2_jni.so
+            native/build/sd-android/deps/opencl-headers-src/CL
+            native/build/vulkan-deps
+          key: karma-arm64-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ env.OMNI_REVISION }}-${{ hashFiles('native/app/src/main/cpp/**') }}
       - name: Install Android toolchain
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' "ndk;$NDK_VERSION"
+      - name: Prepare llama.cpp
+        working-directory: native
+        run: bash scripts/prepare_llama.sh
       - name: Build native inference
+        if: steps.native-libs.outputs.cache-hit != 'true'
         working-directory: native
         run: |
-          bash scripts/prepare_llama.sh
-          ANDROID_NDK="$ANDROID_HOME/ndk/28.2.13676358" JOBS=4 bash scripts/build_sd_android.sh
-          ANDROID_NDK="$ANDROID_HOME/ndk/28.2.13676358" JOBS=4 bash scripts/build_yue2_android.sh
+          export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          export JOBS=4
+          bash scripts/build_sd_android.sh
+          bash scripts/build_yue2_android.sh
       - name: Test and assemble
         working-directory: native
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon

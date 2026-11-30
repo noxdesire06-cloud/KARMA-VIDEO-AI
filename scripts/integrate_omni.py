@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge the pinned Omni source into a single KARMA APK build tree."""
 from pathlib import Path
-import shutil, sys, re
+import shutil, sys
 karma, omni = map(Path, sys.argv[1:3])
 app = omni / "app"
 def edit(path, old, new):
@@ -54,8 +54,62 @@ for old, new in [
 vm = app / "src/main/java/com/tiggy/qwenimage/QwenViewModel.kt"
 edit(vm, ".getOrDefault(AppDomain.Conversation),", ".getOrDefault(AppDomain.VideoStudio),")
 
-# Preserve native failure details instead of hiding them behind a generic diagnosis.
+# Omni's pinned OpenCL backend supports Adreno and Intel. Route WAN on
+# MT6989 (Dimensity 9300/9300+, Immortalis-G720) through its existing CPU path.
+cli = app / "src/main/java/com/tiggy/qwenimage/engine/SdCliCommand.kt"
+edit(cli, "internal fun buildSdCliVideoCommand(", '''internal fun useWanOpenCl(requested: Boolean, socModel: String, hardware: String): Boolean =
+    requested && listOf(socModel, hardware).none {
+        it.startsWith("mt6989", ignoreCase = true) ||
+            it.contains("dimensity 9300", ignoreCase = true)
+    }
+
+internal fun buildSdCliVideoCommand(''')
 e = app / "src/main/java/com/tiggy/qwenimage/engine/VideoEngine.kt"
-edit(e, 'throw IOException(MemoryGuardrails.diagnoseNativeFailure(exitCode, detail, context))', '''throw IOException("Échec du moteur vidéo (code $exitCode).\\nMode : ${if (settings.useOpenCl) "OpenCL" else "CPU"}\\n" +
+edit(e, 'import android.net.Uri', 'import android.net.Uri\nimport android.os.Build')
+edit(e, '            val options = SdCliVideoOptions(', '''            val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else ""
+            val useOpenCl = if (weights.arch == VideoModelArch.WAN) {
+                useWanOpenCl(settings.useOpenCl, socModel, Build.HARDWARE.orEmpty())
+            } else {
+                settings.useOpenCl
+            }
+            val options = SdCliVideoOptions(''')
+edit(e, 'useOpenCl = settings.useOpenCl,', 'useOpenCl = useOpenCl,')
+edit(e, 'add(if (settings.useOpenCl) "OpenCL DiT / CPU VAE" else "CPU")', '''add(when {
+                    useOpenCl -> "OpenCL DiT / CPU VAE"
+                    settings.useOpenCl -> "CPU (OpenCL incompatible avec ce GPU)"
+                    else -> "CPU"
+                })''')
+edit(e, 'throw IOException(MemoryGuardrails.diagnoseNativeFailure(exitCode, detail, context))', '''throw IOException("Échec du moteur vidéo (code $exitCode).\\nMode : ${if (useOpenCl) "OpenCL" else "CPU"}\\n" +
                     MemoryGuardrails.diagnoseNativeFailure(exitCode, detail, context) +
                     "\\nJournal natif :\\n" + detail.takeLast(3500))''')
+guard = app / "src/main/java/com/tiggy/qwenimage/engine/MemoryGuardrails.kt"
+edit(guard, '            lower.contains("opencl") &&', '''            lower.contains("unsupported gpu") ->
+                "Le moteur OpenCL embarqué ne prend pas en charge ce GPU. Utilisez le mode CPU."
+            lower.contains("opencl") &&''')
+
+test = app / "src/test/java/com/tiggy/qwenimage/engine/SdCliCommandTest.kt"
+edit(test, '    @Test\n    fun addsFirstFrameOnlyWhenProvided()', '''    @Test
+    fun runsWanOnCpuOnDimensity9300EvenWithOpenClEnabledInSettings() {
+        assertFalse(useWanOpenCl(true, "MT6989Z", "unknown"))
+        assertFalse(useWanOpenCl(true, "unknown", "mt6989"))
+        assertFalse(useWanOpenCl(true, "Dimensity 9300+", "unknown"))
+        assertTrue(useWanOpenCl(true, "SM8650", "qcom"))
+        assertFalse(useWanOpenCl(false, "SM8650", "qcom"))
+
+        val command = buildSdCliVideoCommand(
+            options(frames = 5).copy(
+                width = 256, height = 448, steps = 1,
+                initImage = File("/cache/first.png"),
+                useOpenCl = useWanOpenCl(true, "MT6989", "mt6989"),
+                vaeTiling = true
+            )
+        )
+        assertEquals("cpu", command.valueAfter("--backend"))
+        assertEquals("5", command.valueAfter("--video-frames"))
+        assertEquals("/cache/first.png", command.valueAfter("-i"))
+        assertTrue(command.contains("--offload-to-cpu"))
+        assertFalse(command.contains("--diffusion-fa"))
+    }
+
+    @Test
+    fun addsFirstFrameOnlyWhenProvided()''')
