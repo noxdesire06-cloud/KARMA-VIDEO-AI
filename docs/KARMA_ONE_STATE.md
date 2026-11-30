@@ -1,0 +1,8 @@
+# KARMA ONE STUDIO
+
+- **Code** — édition web dans `docs/web`, première version [c187525](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/commit/c18752597afb695809ef12626a14057b1baff0e3). Android préservé.
+- **Base Laurent** — compileur de recettes de Forge Engine v1, MIT déclaré dans le README du dépôt Bulk Picture Factory à `e6a22d6`. L’autorisation couvrant V4, Ciné-Genesis Maia, le Film Maker et l’Optimiser reste à confirmer. Sources auditées sans importer leur gestion multi-clés ni leurs tarifs prédéfinis.
+- **Tests** — Chrome 393 px : import, préparation et copie de la description, storyboard, export JSON, lecture et téléchargement bit à bit du MP4, restauration hors ligne. Le clip WAN existant est un H.264 de 5,000 s à 256 × 448, 16 i/s et 80 images distinctes. [Preuve WAN](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/46479312088/artifacts/15408360563).
+- **Moteur distant** — Flash 720p documenté (`POST /v1/videos`, suivi `GET /agnesapi`). Aucun POST de génération : tarif promotionnel dépendant du compte et aucune clé ni garantie tarifaire vérifiée. Agnès s’ouvre manuellement. Visages et clips 720p/24 i/s à valider sur une génération réelle. Montage musical automatique, export vidéo monté et storyboard IA restent à intégrer.
+- **Publication** — Atelier web déployé en accès privé. [GitHub Pages](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/46502524292) renvoie 404 à la configuration et requiert l’activation par un administrateur du dépôt. Installation PWA encore à vérifier sur Xiaomi.
+- **Reprise** — vérifier la licence de la version Maia/V4, puis valider le plafond de facturation Agnès avant un premier rendu distant. Le test web réutilise le clip et la photo de référence de l’artefact WAN.
