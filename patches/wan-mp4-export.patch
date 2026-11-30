@@ -1,86 +1,174 @@
 diff --git a/app/src/main/java/com/tiggy/qwenimage/engine/MediaExportBridge.kt b/app/src/main/java/com/tiggy/qwenimage/engine/MediaExportBridge.kt
-index 1e6f7e0..f419c3b 100644
+index 1e6f7e0..eb9aba8 100644
 --- a/app/src/main/java/com/tiggy/qwenimage/engine/MediaExportBridge.kt
 +++ b/app/src/main/java/com/tiggy/qwenimage/engine/MediaExportBridge.kt
-@@ -10,6 +10,8 @@ import android.media.MediaCodec
- import android.media.MediaCodecInfo
+@@ -11,19 +11,29 @@ import android.media.MediaCodecInfo
  import android.media.MediaExtractor
  import android.media.MediaFormat
-+import android.media.MediaCodecList
-+import android.os.Build
  import android.media.MediaMuxer
++import android.net.Uri
++import androidx.media3.common.MediaItem
++import androidx.media3.common.MimeTypes
++import androidx.media3.transformer.Composition
++import androidx.media3.transformer.EditedMediaItem
++import androidx.media3.transformer.ExportException
++import androidx.media3.transformer.ExportResult
++import androidx.media3.transformer.Transformer
  import android.text.Layout
  import android.text.StaticLayout
-@@ -515,7 +517,19 @@ object MediaExportBridge {
-         val videoMime = videoInputFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+ import android.text.TextPaint
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.suspendCancellableCoroutine
+ import kotlinx.coroutines.withContext
+ import java.io.File
+ import java.io.FileInputStream
+ import java.io.FileOutputStream
+ import java.nio.ByteBuffer
++import kotlin.coroutines.resume
++import kotlin.coroutines.resumeWithException
  
-         val extractor = MediaExtractor()
--        val decoder = MediaCodec.createDecoderByType(videoMime)
-+        // Some platform VP8 decoders expose only a subset of the input frames in
-+        // byte-buffer mode. WAN emits keyframe VP8; prefer the Android software decoder.
-+        val softwareVp8 = if (videoMime == MediaFormat.MIMETYPE_VIDEO_VP8 &&
-+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-+        ) {
-+            val compatible = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { codec ->
-+                !codec.isEncoder && codec.supportedTypes.any { it.equals(videoMime, ignoreCase = true) }
-+            }
-+            compatible.firstOrNull { it.name == "c2.android.vp8.decoder" }
-+                ?: compatible.firstOrNull { it.isSoftwareOnly }
-+        } else null
-+        val decoder = if (softwareVp8 == null) MediaCodec.createDecoderByType(videoMime)
-+            else MediaCodec.createByCodecName(softwareVp8.name)
-         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-         val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
- 
-@@ -551,6 +565,10 @@ object MediaExportBridge {
-             var decoderDone = false
-             var encoderDone = false
-             var framesEncoded = 0
-+            var framesWritten = 0
-+            var inputPackets = 0
-+            var allInputPacketsAreKeyframes = true
-+            var lastInputPtsUs = 0L
-             val defaultFrameStepUs = 1_000_000L / fps
-             var lastVideoPtsUs = -1L
- 
-@@ -561,11 +579,15 @@ object MediaExportBridge {
-                         val inBuf = decoder.getInputBuffer(inIdx)!!
-                         val sampleSize = extractor.readSampleData(inBuf, 0)
-                         if (sampleSize < 0) {
--                            decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-+                            decoder.queueInputBuffer(inIdx, 0, 0, lastInputPtsUs + defaultFrameStepUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                             extractorDone = true
-                         } else {
-                             val pts = extractor.sampleTime.coerceAtLeast(0L)
-                             decoder.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
-+                            lastInputPtsUs = pts
-+                            inputPackets++
-+                            allInputPacketsAreKeyframes = allInputPacketsAreKeyframes &&
-+                                (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
-                             extractor.advance()
-                         }
-                     }
-@@ -634,6 +656,7 @@ object MediaExportBridge {
-                             outBuf.position(encInfo.offset)
-                             outBuf.limit(encInfo.offset + encInfo.size)
-                             muxer.writeSampleData(muxVideoTrack, outBuf, encInfo)
-+                            framesWritten++
-                         }
-                         encoder.releaseOutputBuffer(encOut, false)
-                         if (encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-@@ -644,7 +667,14 @@ object MediaExportBridge {
-                 }
+ /**
+- * AI-native invisible export bridge using only Android platform APIs (MediaExtractor, MediaCodec,
+- * MediaMuxer, PdfDocument) — zero third-party media libraries and zero APK size bloat.
++ * Local media conversion via the Android codecs and the app's Media3 transformer.
+  *
+  * Bridges AI outputs into universally shareable formats:
+  * - Video `.webm` (VP8 + optional PCM/Opus) -> `.mp4` (H.264 AVC + AAC-LC)
+@@ -47,6 +57,7 @@ object MediaExportBridge {
+      * into a standard H.264 + AAC `.mp4` suitable for WeChat, Xiaohongshu, and system galleries.
+      */
+     suspend fun exportWebmToMp4(
++        context: Context,
+         inputWebm: File,
+         outputMp4: File,
+         onProgress: (Int) -> Unit = {}
+@@ -77,29 +88,34 @@ object MediaExportBridge {
              }
+             require(videoTrackIndex >= 0 && videoInputFormat != null) { "No video track found in ${inputWebm.name}" }
  
--            check(muxerStarted && framesEncoded > 0) { "Video encoder produced no output frames" }
-+            check(muxerStarted && framesWritten > 0 && framesWritten == framesEncoded) {
-+                "Incomplete MP4 export: $framesWritten of $framesEncoded encoded frames written"
-+            }
-+            if (videoMime == MediaFormat.MIMETYPE_VIDEO_VP8 && allInputPacketsAreKeyframes) {
-+                check(inputPackets == framesWritten) {
-+                    "Incomplete VP8 conversion: $framesWritten of $inputPackets input frames written"
+-            // Pass 1: Encode audio track (if present) into memory (~16 KB/s AAC) so MediaMuxer can start immediately once video format is ready.
+-            var encodedAudioFormat: MediaFormat? = null
+-            var encodedAudioSamples: List<EncodedSample> = emptyList()
+-            if (audioTrackIndex >= 0 && audioInputFormat != null) {
+-                onProgress(5)
+-                val audioResult = encodeAudioTrackToAac(inputWebm, audioTrackIndex, audioInputFormat)
+-                if (audioResult != null) {
+-                    encodedAudioFormat = audioResult.first
+-                    encodedAudioSamples = audioResult.second
++            if (audioTrackIndex < 0) {
++                onProgress(15)
++                transformVideoOnly(context.applicationContext, inputWebm, tmpOut)
++            } else {
++                // Pass 1: Encode audio track (if present) into memory (~16 KB/s AAC) so MediaMuxer can start immediately once video format is ready.
++                var encodedAudioFormat: MediaFormat? = null
++                var encodedAudioSamples: List<EncodedSample> = emptyList()
++                if (audioTrackIndex >= 0 && audioInputFormat != null) {
++                    onProgress(5)
++                    val audioResult = encodeAudioTrackToAac(inputWebm, audioTrackIndex, audioInputFormat)
++                    if (audioResult != null) {
++                        encodedAudioFormat = audioResult.first
++                        encodedAudioSamples = audioResult.second
++                    }
+                 }
++                onProgress(15)
++
++                // Pass 2: Decode VP8 -> YUV420 Image -> H.264 AVC encoder -> MediaMuxer (plus buffered AAC track).
++                transcodeVideoAndMux(
++                    inputWebm = inputWebm,
++                    videoTrackIndex = videoTrackIndex,
++                    videoInputFormat = videoInputFormat,
++                    audioFormat = encodedAudioFormat,
++                    audioSamples = encodedAudioSamples,
++                    outputFile = tmpOut,
++                    onProgress = { pct -> onProgress(15 + (pct * 85) / 100) }
++                )
+             }
+-            onProgress(15)
+-
+-            // Pass 2: Decode VP8 -> YUV420 Image -> H.264 AVC encoder -> MediaMuxer (plus buffered AAC track).
+-            transcodeVideoAndMux(
+-                inputWebm = inputWebm,
+-                videoTrackIndex = videoTrackIndex,
+-                videoInputFormat = videoInputFormat,
+-                audioFormat = encodedAudioFormat,
+-                audioSamples = encodedAudioSamples,
+-                outputFile = tmpOut,
+-                onProgress = { pct -> onProgress(15 + (pct * 85) / 100) }
+-            )
+ 
+             if (outputMp4.exists()) outputMp4.delete()
+             check(tmpOut.renameTo(outputMp4)) { "Failed to finalize exported MP4" }
+@@ -111,6 +127,43 @@ object MediaExportBridge {
+         }
+     }
+ 
++    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
++    private suspend fun transformVideoOnly(context: Context, source: File, destination: File) =
++        withContext(Dispatchers.Main.immediate) {
++            var transformer: Transformer? = null
++            var completed = false
++            try {
++                suspendCancellableCoroutine<Unit> { continuation ->
++                    val listener = object : Transformer.Listener {
++                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
++                            if (exportResult.videoFrameCount > 0) {
++                                completed = true
++                                continuation.resume(Unit)
++                            } else {
++                                continuation.resumeWithException(IllegalStateException("MP4 has no video frames"))
++                            }
++                        }
++
++                        override fun onError(
++                            composition: Composition,
++                            exportResult: ExportResult,
++                            exportException: ExportException
++                        ) {
++                            continuation.resumeWithException(exportException)
++                        }
++                    }
++                    transformer = Transformer.Builder(context)
++                        .setVideoMimeType(MimeTypes.VIDEO_H264)
++                        .addListener(listener)
++                        .build()
++                    val input = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(source))).build()
++                    checkNotNull(transformer).start(input, destination.absolutePath)
 +                }
++            } finally {
++                if (!completed) transformer?.cancel()
 +            }
- 
-             // Write buffered AAC audio samples cleanly after video track finishes.
-             if (muxAudioTrack >= 0) {
++        }
++
+     /**
+      * Converts a 16-bit PCM `.wav` track into a compact `.m4a` (AAC-LC in MPEG-4 container).
+      */
+diff --git a/app/src/main/java/com/tiggy/qwenimage/ui/LibraryScreen.kt b/app/src/main/java/com/tiggy/qwenimage/ui/LibraryScreen.kt
+index 7db6552..a4d1329 100644
+--- a/app/src/main/java/com/tiggy/qwenimage/ui/LibraryScreen.kt
++++ b/app/src/main/java/com/tiggy/qwenimage/ui/LibraryScreen.kt
+@@ -202,8 +202,8 @@ fun LibraryScreen(
+                                                     Toast.makeText(context, convertingMp4Toast, Toast.LENGTH_SHORT).show()
+                                                     runCatching {
+                                                         val src = File(video.videoPath)
+-                                                        val cached = File(MediaExportBridge.exportDir(context), "${src.nameWithoutExtension}_${src.lastModified()}.mp4")
+-                                                        val mp4 = if (cached.isFile && cached.length() > 0L) cached else MediaExportBridge.exportWebmToMp4(src, cached)
++                                                        val cached = File(MediaExportBridge.exportDir(context), "${src.nameWithoutExtension}_${src.lastModified()}_v2.mp4")
++                                                        val mp4 = if (cached.isFile && cached.length() > 0L) cached else MediaExportBridge.exportWebmToMp4(context, src, cached)
+                                                         shareMediaFile(context, mp4, "video/mp4", shareVideoTitle)
+                                                     }.onFailure { err ->
+                                                         Toast.makeText(context, String.format(exportFailedFmt, err.message ?: ""), Toast.LENGTH_LONG).show()
+diff --git a/app/src/main/java/com/tiggy/qwenimage/ui/VideoWorkspace.kt b/app/src/main/java/com/tiggy/qwenimage/ui/VideoWorkspace.kt
+index 21d66b1..902e34b 100644
+--- a/app/src/main/java/com/tiggy/qwenimage/ui/VideoWorkspace.kt
++++ b/app/src/main/java/com/tiggy/qwenimage/ui/VideoWorkspace.kt
+@@ -258,8 +258,8 @@ fun VideoWorkspace(
+                                             Toast.makeText(context, exportingMp4Toast, Toast.LENGTH_SHORT).show()
+                                             runCatching {
+                                                 val src = File(video.videoPath)
+-                                                val cached = File(MediaExportBridge.exportDir(context), "${src.nameWithoutExtension}_${src.lastModified()}.mp4")
+-                                                val mp4 = if (cached.isFile && cached.length() > 0L) cached else MediaExportBridge.exportWebmToMp4(src, cached)
++                                                val cached = File(MediaExportBridge.exportDir(context), "${src.nameWithoutExtension}_${src.lastModified()}_v2.mp4")
++                                                val mp4 = if (cached.isFile && cached.length() > 0L) cached else MediaExportBridge.exportWebmToMp4(context, src, cached)
+                                                 shareMediaFile(context, mp4, "video/mp4", shareVideoTitle)
+                                             }.onFailure { err ->
+                                                 Toast.makeText(context, String.format(exportFailedFmt, err.message ?: ""), Toast.LENGTH_LONG).show()
