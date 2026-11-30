@@ -42,6 +42,7 @@ import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tiggy.qwenimage.QwenUiState
 import com.tiggy.qwenimage.QwenViewModel
+import com.tiggy.qwenimage.data.AppDomain
 import com.tiggy.qwenimage.data.HubMirrorMode
 import com.tiggy.qwenimage.data.HubPreferences
 import com.tiggy.qwenimage.data.KarmaVideoProfile
@@ -172,11 +173,12 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         when (tab) {
                             StudioTab.Create -> CreatePage(
                                 state, viewModel, profile, { profile = it }, fiveSeconds,
-                                { enabled ->
-                                    fiveSeconds = enabled
-                                    if (enabled && profile == KarmaVideoProfile.Preview) profile = KarmaVideoProfile.Standard
+                                { fiveSeconds = it },
+                                onImages = {
+                                    viewModel.setDomain(AppDomain.ImageStudio)
+                                    showAdvanced = true
                                 },
-                                { tab = StudioTab.Results }, { message = it }
+                                onResults = { tab = StudioTab.Results }, onMessage = { message = it }
                             )
                             StudioTab.Results -> ResultsPage(
                                 state, selected, exporting, onSelect = { selectedId = it },
@@ -266,12 +268,14 @@ private fun CreatePage(
     onProfile: (KarmaVideoProfile) -> Unit,
     fiveSeconds: Boolean,
     onFiveSeconds: (Boolean) -> Unit,
+    onImages: () -> Unit,
     onResults: () -> Unit,
     onMessage: (String) -> Unit
 ) {
     val settings = state.videoSettings
     val task = state.videoTask
     val allowEdit = !task.running
+    val context = LocalContext.current
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.setVideoInputImage(uri)
     }
@@ -326,8 +330,8 @@ private fun CreatePage(
             KarmaVideoProfile.entries.forEach { option ->
                 FilterChip(
                     selected = profile == option, onClick = { onProfile(option) },
-                    enabled = allowEdit && (!fiveSeconds || option != KarmaVideoProfile.Preview),
-                    label = { Text(option.label, maxLines = 1) },
+                    enabled = allowEdit,
+                    label = { Text(option.displayLabel(fiveSeconds), maxLines = 1) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -341,9 +345,9 @@ private fun CreatePage(
         val frames = if (fiveSeconds) 80 else profile.frames
         Text("${profile.width} × ${profile.height} · $frames images · 16 i/s",
             color = StudioColors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        if (fiveSeconds) Text("Le rendu se fait en trois segments. Le profil Détaillé peut être long.",
+        if (fiveSeconds) Text("Rapide réduit le temps de calcul. Standard et Détaillé visent une image plus précise.",
             style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
-        if (profile == KarmaVideoProfile.Preview) {
+        if (!fiveSeconds && profile == KarmaVideoProfile.Preview) {
             Text("Vérifie le mouvement avec un essai très court.", style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -353,6 +357,19 @@ private fun CreatePage(
     }
     if (!task.running && task.resultPath != null) {
         OutlinedButton(onResults, modifier = Modifier.fillMaxWidth()) { Text("Voir le résultat") }
+    }
+    Panel {
+        Text("Images et génération en ligne", style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onImages, enabled = state.activeTask == null) { Text("Créer une image sur le téléphone") }
+        OutlinedButton(onClick = {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.agnes-ai.com/")))
+            } catch (_: android.content.ActivityNotFoundException) {
+                onMessage("Aucun navigateur disponible.")
+            }
+        }) { Text("Ouvrir Agnès AI dans le navigateur") }
+        Text("Le tarif Agnès dépend de ton compte et des offres en cours. Vérifie-le avant de lancer une génération.",
+            style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
     }
 }
 

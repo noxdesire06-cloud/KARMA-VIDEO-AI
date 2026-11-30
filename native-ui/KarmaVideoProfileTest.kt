@@ -17,6 +17,19 @@ class KarmaVideoProfileTest {
     }
 
     @Test
+    fun fastFiveSecondModeUsesTheMeasuredWanSegmentParameters() {
+        val profile = KarmaVideoProfile.Preview
+        val settings = profile.applyTo(VideoSettings(prompt = "Dancing"), warm = false, fiveSeconds = true)
+        settings.validateOnDevice()
+        assertEquals("Rapide", profile.displayLabel(fiveSeconds = true))
+        assertEquals(256, settings.width)
+        assertEquals(448, settings.height)
+        assertEquals(29, settings.numFrames)
+        assertEquals(16, settings.fps)
+        assertEquals(1, settings.steps)
+    }
+
+    @Test
     fun everyProfileFitsWanAndPreservesTheDraft() {
         val draft = VideoSettings(prompt = "Dancing", seed = 123)
         for (profile in KarmaVideoProfile.entries) {
