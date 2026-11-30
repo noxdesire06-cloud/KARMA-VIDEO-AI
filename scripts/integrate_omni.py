@@ -315,6 +315,9 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
                         onUpdate(update.copy(progress = (index + (update.progress ?: 0f)) * span, stage = label))
                     }
                     check(!segment.exists() && pending.renameTo(segment)) { "Impossible de garder le segment terminé." }
+                    // The bound native service shuts down 250 ms after releasing its client.
+                    // Let it reclaim the memory-mapped weights before binding the next worker.
+                    if (index < segments.lastIndex) kotlinx.coroutines.delay(750)
                 } finally {
                     pending.delete()
                 }
