@@ -18,10 +18,14 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle lintDebug assembleDebug
-      - run: sha256sum app/build/outputs/apk/debug/*.apk > APK-SHA256.txt
+      - name: Versioned APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/KARMA-VIDEO-AI-v1.2.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk"
+          cd dist
+          sha256sum *.apk > APK-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: KARMA-VIDEO-AI-APK
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            APK-SHA256.txt
+          name: KARMA-VIDEO-AI-v1.2.${{ github.run_number }}.${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
