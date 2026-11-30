@@ -31,8 +31,11 @@ function httpsUrl(value) {
 }
 
 async function agnes(path, credential, payload) {
+  if (!/^[\x21-\x7e]+$/.test(credential)) {
+    throw new HttpError(503, 'Le secret Agnès doit contenir seulement la clé, sans espace ni préfixe.');
+  }
   const headers = { Authorization: 'Bearer ' + credential, Accept: 'application/json' };
-  const options = { headers, redirect: 'error', signal: AbortSignal.timeout(45_000) };
+  const options = { headers, redirect: 'manual', signal: AbortSignal.timeout(20_000) };
   if (payload) {
     headers['Content-Type'] = 'application/json';
     options.method = 'POST';
@@ -41,9 +44,19 @@ async function agnes(path, credential, payload) {
   let response;
   try {
     response = await fetch(PROVIDER + path, options);
-  } catch {
+  } catch (error) {
+    // Use fixed categories only: native errors can contain private details.
+    const message = String(error?.message ?? '');
+    const reason = error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'délai dépassé'
+      : /not allowed|blocked|denied|allowlist|outbound|egress/i.test(message) ? 'accès sortant refusé'
+      : /dns|resolve|ENOTFOUND/i.test(message) ? 'résolution DNS impossible'
+      : /certificate|TLS|SSL/i.test(message) ? 'échec TLS'
+      : 'connexion sortante interrompue';
     const detail = payload ? ' Vérifie les tâches dans Agnès avant tout autre envoi.' : '';
-    throw new HttpError(502, 'Agnès n’a pas répondu.' + detail);
+    throw new HttpError(502, 'Agnès n’a pas répondu (' + reason + ').' + detail);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw new HttpError(502, 'Agnès a renvoyé une redirection HTTP ' + response.status + '.');
   }
   if (!response.ok) {
     const status = response.status;
