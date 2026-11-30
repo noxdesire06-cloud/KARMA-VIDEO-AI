@@ -1,0 +1,86 @@
+diff --git a/app/src/main/java/com/tiggy/qwenimage/engine/MediaExportBridge.kt b/app/src/main/java/com/tiggy/qwenimage/engine/MediaExportBridge.kt
+index 1e6f7e0..f419c3b 100644
+--- a/app/src/main/java/com/tiggy/qwenimage/engine/MediaExportBridge.kt
++++ b/app/src/main/java/com/tiggy/qwenimage/engine/MediaExportBridge.kt
+@@ -10,6 +10,8 @@ import android.media.MediaCodec
+ import android.media.MediaCodecInfo
+ import android.media.MediaExtractor
+ import android.media.MediaFormat
++import android.media.MediaCodecList
++import android.os.Build
+ import android.media.MediaMuxer
+ import android.text.Layout
+ import android.text.StaticLayout
+@@ -515,7 +517,19 @@ object MediaExportBridge {
+         val videoMime = videoInputFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+ 
+         val extractor = MediaExtractor()
+-        val decoder = MediaCodec.createDecoderByType(videoMime)
++        // Some platform VP8 decoders expose only a subset of the input frames in
++        // byte-buffer mode. WAN emits keyframe VP8; prefer the Android software decoder.
++        val softwareVp8 = if (videoMime == MediaFormat.MIMETYPE_VIDEO_VP8 &&
++            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
++        ) {
++            val compatible = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { codec ->
++                !codec.isEncoder && codec.supportedTypes.any { it.equals(videoMime, ignoreCase = true) }
++            }
++            compatible.firstOrNull { it.name == "c2.android.vp8.decoder" }
++                ?: compatible.firstOrNull { it.isSoftwareOnly }
++        } else null
++        val decoder = if (softwareVp8 == null) MediaCodec.createDecoderByType(videoMime)
++            else MediaCodec.createByCodecName(softwareVp8.name)
+         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+         val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+ 
+@@ -551,6 +565,10 @@ object MediaExportBridge {
+             var decoderDone = false
+             var encoderDone = false
+             var framesEncoded = 0
++            var framesWritten = 0
++            var inputPackets = 0
++            var allInputPacketsAreKeyframes = true
++            var lastInputPtsUs = 0L
+             val defaultFrameStepUs = 1_000_000L / fps
+             var lastVideoPtsUs = -1L
+ 
+@@ -561,11 +579,15 @@ object MediaExportBridge {
+                         val inBuf = decoder.getInputBuffer(inIdx)!!
+                         val sampleSize = extractor.readSampleData(inBuf, 0)
+                         if (sampleSize < 0) {
+-                            decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
++                            decoder.queueInputBuffer(inIdx, 0, 0, lastInputPtsUs + defaultFrameStepUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                             extractorDone = true
+                         } else {
+                             val pts = extractor.sampleTime.coerceAtLeast(0L)
+                             decoder.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
++                            lastInputPtsUs = pts
++                            inputPackets++
++                            allInputPacketsAreKeyframes = allInputPacketsAreKeyframes &&
++                                (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                             extractor.advance()
+                         }
+                     }
+@@ -634,6 +656,7 @@ object MediaExportBridge {
+                             outBuf.position(encInfo.offset)
+                             outBuf.limit(encInfo.offset + encInfo.size)
+                             muxer.writeSampleData(muxVideoTrack, outBuf, encInfo)
++                            framesWritten++
+                         }
+                         encoder.releaseOutputBuffer(encOut, false)
+                         if (encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+@@ -644,7 +667,14 @@ object MediaExportBridge {
+                 }
+             }
+ 
+-            check(muxerStarted && framesEncoded > 0) { "Video encoder produced no output frames" }
++            check(muxerStarted && framesWritten > 0 && framesWritten == framesEncoded) {
++                "Incomplete MP4 export: $framesWritten of $framesEncoded encoded frames written"
++            }
++            if (videoMime == MediaFormat.MIMETYPE_VIDEO_VP8 && allInputPacketsAreKeyframes) {
++                check(inputPackets == framesWritten) {
++                    "Incomplete VP8 conversion: $framesWritten of $inputPackets input frames written"
++                }
++            }
+ 
+             // Write buffered AAC audio samples cleanly after video track finishes.
+             if (muxAudioTrack >= 0) {

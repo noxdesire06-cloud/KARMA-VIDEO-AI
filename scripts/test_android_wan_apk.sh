@@ -14,7 +14,7 @@ tap_text() {
     for attempt in {1..10}; do
         adb shell uiautomator dump /sdcard/karma-screen.xml >/dev/null || true
         adb exec-out cat /sdcard/karma-screen.xml > "$out/screen.xml"
-        if rg -q -i 'Pixel Launcher isn.t responding' "$out/screen.xml"; then
+        if grep -q -i 'Pixel Launcher isn.t responding' "$out/screen.xml"; then
             adb shell am force-stop com.google.android.apps.nexuslauncher
             adb shell am start -n "$package/.MainActivity"
             sleep 1
