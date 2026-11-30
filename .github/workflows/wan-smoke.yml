@@ -1,0 +1,75 @@
+name: WAN offline smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/wan-smoke.yml"
+      - "scripts/test_wan_offline.sh"
+concurrency:
+  group: karma-wan-smoke
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  wan:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 65
+    env:
+      OMNI_REVISION: b2caa7ca50dfa3f33827f05e2ba251285d36d576
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check prerequisites
+        run: |
+          bash -n scripts/test_wan_offline.sh
+          command -v cmake ninja jq
+          if ! command -v ffprobe || ! command -v ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          df -h .
+          free -m
+      - name: Fetch exact engine sources and model manifest
+        run: |
+          git init omni
+          git -C omni fetch --depth 1 https://github.com/Tiggy-Chan/omni-pocket.git "$OMNI_REVISION"
+          git -C omni checkout --detach FETCH_HEAD
+      - uses: actions/cache@v4
+        id: cli
+        with:
+          path: wan-build/bin/sd-cli
+          key: wan-smoke-cli-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.OMNI_REVISION }}
+      - name: Build the pinned WAN CPU CLI
+        if: steps.cli.outputs.cache-hit != 'true'
+        run: |
+          git -C omni submodule update --init --depth 1 third_party/stable-diffusion.cpp
+          sd=omni/third_party/stable-diffusion.cpp
+          git -C "$sd" submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
+          for patch in patches/sd-opencl-conv3d-bias.patch patches/sd-piflow-h3.patch; do
+            git -C "$sd" apply "$PWD/omni/$patch"
+          done
+          cmake -S "$sd" -B wan-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DSD_BUILD_EXAMPLES=ON -DSD_WEBP=ON -DSD_WEBM=ON
+          cmake --build wan-build --target sd-cli --parallel 4
+      - name: Restore verified weights
+        uses: actions/cache/restore@v4
+        id: weights
+        with:
+          path: wan-models
+          key: wan-smoke-weights-v1-${{ hashFiles('omni/app/src/main/assets/wan_video.json') }}
+      - name: Download only missing weights and verify hashes
+        run: bash scripts/test_wan_offline.sh weights omni/app/src/main/assets/wan_video.json wan-models
+      - name: Cache verified weights
+        if: steps.weights.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: wan-models
+          key: ${{ steps.weights.outputs.cache-primary-key }}
+      - name: Generate five frames from an input image without network
+        run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wan-offline-smoke-${{ github.run_number }}.${{ github.run_attempt }}
+          path: wan-result/
+          if-no-files-found: ignore
