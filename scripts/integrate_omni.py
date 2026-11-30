@@ -68,13 +68,14 @@ edit(cli, "internal fun buildSdCliVideoCommand(", '''internal fun useWanOpenCl(r
 internal fun buildSdCliVideoCommand(''')
 e = app / "src/main/java/com/tiggy/qwenimage/engine/VideoEngine.kt"
 edit(e, 'import android.net.Uri', 'import android.net.Uri\nimport android.os.Build')
-edit(e, '            val options = SdCliVideoOptions(', '''            val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else ""
-            val useOpenCl = if (weights.arch == VideoModelArch.WAN) {
-                useWanOpenCl(settings.useOpenCl, socModel, Build.HARDWARE.orEmpty())
-            } else {
-                settings.useOpenCl
-            }
-            val options = SdCliVideoOptions(''')
+edit(e, '            val useDiskStreaming = isMiniMaxH3 && settings.diskStreaming', '''            val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else ""
+            val wanOpenClSupported = useWanOpenCl(true, socModel, Build.HARDWARE.orEmpty())
+            val useOpenCl = settings.useOpenCl && (isMiniMaxH3 || wanOpenClSupported)
+            val diskBackedWan = !isMiniMaxH3 && settings.modelId.isBlank() && !wanOpenClSupported
+            val useDiskStreaming = (isMiniMaxH3 && settings.diskStreaming) || diskBackedWan''')
+edit(e, '            val maxVramGb = if (useDiskStreaming)', '            val maxVramGb = if (isMiniMaxH3 && useDiskStreaming)')
+edit(e, '            val effectiveVaeTiling = if (isMiniMaxH3) false else settings.vaeTiling',
+     '            val effectiveVaeTiling = !isMiniMaxH3 && (settings.vaeTiling || diskBackedWan)')
 edit(e, 'useOpenCl = settings.useOpenCl,', 'useOpenCl = useOpenCl,')
 edit(e, 'add(if (settings.useOpenCl) "OpenCL DiT / CPU VAE" else "CPU")', '''add(when {
                     useOpenCl -> "OpenCL DiT / CPU VAE"
@@ -111,6 +112,22 @@ edit(test, '    @Test\n    fun addsFirstFrameOnlyWhenProvided()', '''    @Test
         assertEquals("/cache/first.png", command.valueAfter("-i"))
         assertTrue(command.contains("--offload-to-cpu"))
         assertFalse(command.contains("--diffusion-fa"))
+    }
+
+    @Test
+    fun buildsDiskBackedWanArgumentsWithoutTheGpuMemoryBudget() {
+        val command = buildSdCliVideoCommand(
+            options(frames = 5).copy(
+                width = 256, height = 448, steps = 1,
+                initImage = File("/cache/first.png"),
+                useOpenCl = false, vaeTiling = true, diskStreaming = true
+            )
+        )
+        assertEquals("disk", command.valueAfter("--params-backend"))
+        assertEquals("cpu", command.valueAfter("--backend"))
+        assertTrue(command.contains("--vae-tiling"))
+        assertFalse(command.contains("--max-vram"))
+        assertFalse(command.contains("--offload-to-cpu"))
     }
 
     @Test
@@ -171,3 +188,29 @@ edit(upstream_ui, """    LaunchedEffect(Unit) {
 profile_test = app / "src/test/java/com/tiggy/qwenimage/data/KarmaVideoProfileTest.kt"
 profile_test.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy2(karma / "native-ui/KarmaVideoProfileTest.kt", profile_test)
+
+worker = app / "src/main/java/com/tiggy/qwenimage/engine/InferenceWorkerClient.kt"
+edit(worker, 'import android.content.ComponentName', 'import android.app.ActivityManager\nimport android.app.ApplicationExitInfo\nimport android.content.ComponentName')
+edit(worker, 'import android.os.Bundle', 'import android.os.Build\nimport android.os.Bundle')
+edit(worker, '        val completion = CompletableDeferred<Int>()', '        val startedAt = System.currentTimeMillis()\n        val completion = CompletableDeferred<Int>()')
+edit(worker, 'else IOException("推理进程异常中止（可能因内存不足被系统回收）")',
+     'else IOException(workerExitMessage(startedAt))')
+edit(worker, 'else IOException("推理进程已退出")', 'else IOException(workerExitMessage(startedAt))')
+edit(worker, '    private fun sendCancel(remote: Messenger)', '''    private fun workerExitMessage(startedAt: Long): String {
+        val exit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val manager = appContext.getSystemService(ActivityManager::class.java)
+                manager?.getHistoricalProcessExitReasons(appContext.packageName, 0, 8)?.firstOrNull {
+                    it.processName == appContext.packageName + ":engine" && it.timestamp >= startedAt
+                }
+            }.getOrNull()
+        } else null
+        return when (exit?.reason) {
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "Android a arrêté le moteur local par manque de mémoire."
+            ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE ->
+                "Le moteur local s’est arrêté à la suite d’une erreur interne."
+            else -> "Le processus du moteur local s’est arrêté. Android ne précise pas la cause."
+        }
+    }
+
+    private fun sendCancel(remote: Messenger)''')
