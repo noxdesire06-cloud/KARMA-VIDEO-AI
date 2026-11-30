@@ -1,0 +1,318 @@
+diff --git a/app/src/main/java/com/tiggy/qwenimage/QwenViewModel.kt b/app/src/main/java/com/tiggy/qwenimage/QwenViewModel.kt
+index 533fe44..c2dd970 100644
+--- a/app/src/main/java/com/tiggy/qwenimage/QwenViewModel.kt
++++ b/app/src/main/java/com/tiggy/qwenimage/QwenViewModel.kt
+@@ -1265,13 +1265,23 @@ class QwenViewModel(
+         ModelDownloadManager.enqueue(
+             context = getApplication(),
+             id = "builtin-video:wan22",
+-            title = "Wan2.2 视频模型",
++            title = "Wan2.2 Turbo",
+             onSuccess = { refreshAllModelStatuses() }
+         ) { onProgress ->
+             wanRepository.download { file, done, total -> onProgress(file, done, total) }
+         }
+     }
+ 
++    fun importWanModels(uris: List<Uri>) {
++        if (uris.isEmpty() || rejectIfBusy(TaskDomain.Model)) return
++        ModelDownloadManager.enqueue(
++            context = getApplication(),
++            id = "builtin-video:wan22",
++            title = getApplication<Application>().getString(R.string.models_wan_import),
++            onSuccess = { refreshAllModelStatuses() }
++        ) { onProgress -> wanRepository.importLocal(uris, onProgress) }
++    }
++
+     fun verifyWanModels() = runPackagedModelTask("校验 Wan2.2 视频模型", VideoBackend.LocalWan) { taskId ->
+         wanRepository.verify { file ->
+             updateTask(TaskDomain.Model, taskId) { it.copy(progress = null, status = "校验 $file") }
+diff --git a/app/src/main/java/com/tiggy/qwenimage/data/ModelDownloadService.kt b/app/src/main/java/com/tiggy/qwenimage/data/ModelDownloadService.kt
+index c440c8a..cb03b4e 100644
+--- a/app/src/main/java/com/tiggy/qwenimage/data/ModelDownloadService.kt
++++ b/app/src/main/java/com/tiggy/qwenimage/data/ModelDownloadService.kt
+@@ -11,6 +11,8 @@ import android.content.pm.ServiceInfo
+ import android.os.Build
+ import android.os.IBinder
+ import com.tiggy.qwenimage.MainActivity
++import com.tiggy.qwenimage.R
++import java.net.UnknownHostException
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+@@ -171,7 +173,12 @@ object ModelDownloadManager {
+                 val mirrorHint = if (HubPreferences.get(appContext).current().mode == HubMirrorMode.Official) {
+                     "（如在国内网络环境，可在右上角切换至 HF-Mirror）"
+                 } else ""
+-                errorMessage = "${task.title} 下载失败：${error.message ?: error.toString()}$mirrorHint"
++                errorMessage = when {
++                    task.id == "builtin-video:wan22" && error is UnknownHostException ->
++                        appContext.getString(R.string.models_wan_dns)
++                    task.id == "builtin-video:wan22" -> "Wan2.2 Turbo · ${error.localizedMessage ?: error.toString()}"
++                    else -> "${task.title} 下载失败：${error.message ?: error.toString()}$mirrorHint"
++                }
+             } finally {
+                 val next: PendingDownloadTask?
+                 synchronized(lock) {
+diff --git a/app/src/main/java/com/tiggy/qwenimage/data/PackagedModelRepository.kt b/app/src/main/java/com/tiggy/qwenimage/data/PackagedModelRepository.kt
+index 7fcb21c..9c7f2d6 100644
+--- a/app/src/main/java/com/tiggy/qwenimage/data/PackagedModelRepository.kt
++++ b/app/src/main/java/com/tiggy/qwenimage/data/PackagedModelRepository.kt
+@@ -1,6 +1,9 @@
+ package com.tiggy.qwenimage.data
+ 
+ import android.content.Context
++import android.net.Uri
++import androidx.documentfile.provider.DocumentFile
++import com.tiggy.qwenimage.R
+ import android.os.StatFs
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.ensureActive
+@@ -8,6 +11,9 @@ import kotlinx.coroutines.withContext
+ import org.json.JSONArray
+ import org.json.JSONObject
+ import java.io.File
++import java.io.InputStream
++import java.io.OutputStream
++import java.security.MessageDigest
+ import kotlin.coroutines.CoroutineContext
+ import kotlin.coroutines.coroutineContext
+ 
+@@ -110,12 +116,28 @@ class PackagedModelRepository(
+         )
+     }
+ 
+-    suspend fun download(onProgress: (file: String, done: Long, total: Long) -> Unit) = withContext(Dispatchers.IO) {
++    suspend fun download(onProgress: (file: String, done: Long, total: Long) -> Unit) =
++        withContext(Dispatchers.IO) { install(null, onProgress) }
++
++    suspend fun importLocal(uris: List<Uri>, onProgress: (String, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
++        val allowed = manifest.artifacts.map { it.path }.toSet()
++        val files = mutableMapOf<String, Uri>()
++        for (uri in uris) {
++            val name = DocumentFile.fromSingleUri(context, uri)?.name ?: continue
++            if (name in allowed) {
++                require(files.put(name, uri) == null) { context.getString(R.string.models_wan_duplicate, name) }
++            }
++        }
++        require(files.isNotEmpty()) { context.getString(R.string.models_wan_pick_files) }
++        install(files, onProgress)
++    }
++
++    private suspend fun install(localFiles: Map<String, Uri>?, onProgress: (String, Long, Long) -> Unit) {
+         recoverBackup()
+         val staging = File(modelDir.parentFile, "${modelDir.name}.downloading")
+         check(staging.isDirectory || staging.mkdirs()) { "无法创建 $displayName 暂存目录" }
+         val op = coroutineContext
+-        val hubSettings = hubPreferences.current()
++        val hubSettings = if (localFiles == null) hubPreferences.current() else null
+ 
+         // Reuse already-complete files from existing modelDir into staging if present and valid.
+         onProgress("检查本地已有文件…", 0L, manifest.totalBytes)
+@@ -133,6 +155,21 @@ class PackagedModelRepository(
+                     reusableFromExisting += artifact
+                     artifact.size
+                 }
++                localFiles != null -> {
++                    val part = File(staged.path + ".part")
++                    if (matches(part, artifact, op)) {
++                        if (staged.exists()) check(staged.delete())
++                        check(part.renameTo(staged))
++                        File(staged.path + ".resume").delete()
++                        validPaths += artifact.path
++                        0L
++                    } else {
++                        require(artifact.path in localFiles) { context.getString(R.string.models_wan_missing_file, artifact.path) }
++                        val temp = File(staged.path + ".import")
++                        if (temp.exists()) check(temp.delete())
++                        artifact.size
++                    }
++                }
+                 else -> {
+                     val part = File(staged.path + ".part")
+                     val identity = File(staged.path + ".resume")
+@@ -161,9 +198,14 @@ class PackagedModelRepository(
+             op.ensureActive()
+             val target = safeChild(staging, artifact.path)
+             if (artifact.path !in validPaths) {
+-                downloadArtifact(artifact, target, hubSettings, op) { done ->
++                val report: (Long) -> Unit = { done ->
+                     onProgress(artifact.path.substringAfterLast('/'), completed + done, total)
+                 }
++                if (localFiles == null) {
++                    downloadArtifact(artifact, target, checkNotNull(hubSettings), op, report)
++                } else {
++                    importArtifact(artifact, target, localFiles.getValue(artifact.path), op, report)
++                }
+             }
+             completed += artifact.size
+             onProgress(artifact.path.substringAfterLast('/'), completed, total)
+@@ -192,6 +234,36 @@ class PackagedModelRepository(
+         File(modelDir.parentFile, "${modelDir.name}.backup").deleteRecursively()
+     }
+ 
++    private fun importArtifact(
++        artifact: PackagedModelArtifact,
++        target: File,
++        uri: Uri,
++        op: CoroutineContext,
++        onDone: (Long) -> Unit
++    ) {
++        target.parentFile?.let { check(it.isDirectory || it.mkdirs()) }
++        val temp = File(target.path + ".import")
++        try {
++            val input = context.contentResolver.openInputStream(uri)
++                ?: error(context.getString(R.string.models_wan_missing_file, artifact.path))
++            val verified = input.use { source ->
++                temp.outputStream().use { destination ->
++                    copyPackagedModel(source, destination, artifact.size, artifact.sha256) { bytes ->
++                        op.ensureActive()
++                        onDone(bytes)
++                    }
++                }
++            }
++            check(verified) { context.getString(R.string.models_wan_bad_file, artifact.path) }
++            if (target.exists()) check(target.delete())
++            check(temp.renameTo(target))
++            File(target.path + ".part").delete()
++            File(target.path + ".resume").delete()
++        } finally {
++            temp.delete()
++        }
++    }
++
+     private fun downloadArtifact(
+         artifact: PackagedModelArtifact,
+         target: File,
+@@ -306,3 +378,27 @@ class PackagedModelRepository(
+         )
+     }
+ }
++
++internal fun copyPackagedModel(
++    source: InputStream,
++    destination: OutputStream,
++    expectedBytes: Long,
++    expectedHash: String,
++    onBytes: (Long) -> Unit
++): Boolean {
++    val hash = MessageDigest.getInstance("SHA-256")
++    val buffer = ByteArray(1024 * 1024)
++    var copied = 0L
++    onBytes(copied)
++    while (true) {
++        val count = source.read(buffer)
++        if (count < 0) break
++        if (count.toLong() > expectedBytes - copied) return false
++        destination.write(buffer, 0, count)
++        hash.update(buffer, 0, count)
++        copied += count
++        onBytes(copied)
++    }
++    val digest = hash.digest().joinToString("") { "%02x".format(it) }
++    return copied == expectedBytes && digest == expectedHash
++}
+diff --git a/app/src/main/java/com/tiggy/qwenimage/ui/ModelsPage.kt b/app/src/main/java/com/tiggy/qwenimage/ui/ModelsPage.kt
+index 685a0c2..307ec07 100644
+--- a/app/src/main/java/com/tiggy/qwenimage/ui/ModelsPage.kt
++++ b/app/src/main/java/com/tiggy/qwenimage/ui/ModelsPage.kt
+@@ -237,6 +237,12 @@ fun ModelsPage(
+     val qwenFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+         if (uri != null) viewModel.importModels(uri)
+     }
++    val wanFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
++        if (uris.isNotEmpty()) {
++            requestNotificationPermissionIfNeeded()
++            viewModel.importWanModels(uris)
++        }
++    }
+     val mossFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+         if (uri != null) viewModel.importMossModels(uri)
+     }
+@@ -766,6 +772,11 @@ fun ModelsPage(
+                                     },
+                                     below = {
+                                         if (showModelTask && wanTaskActive) TaskLine(modelTask, modifier = Modifier.padding(bottom = 4.dp))
++                                        if (!ready && !queued) {
++                                            ModelButton(tr(R.string.models_wan_import), {
++                                                wanFilePicker.launch(arrayOf("*/*"))
++                                            }, enabled = !modelBusy)
++                                        }
+                                         Text(
+                                             tr(R.string.models_wan_note),
+                                             color = OmniColors.Dim,
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index 2c84996..0dac14b 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -364,6 +364,12 @@
+     <string name="bench_source_line">Source : %1$s (%2$s)</string>
+     <string name="bench_ref_line">Base : %1$s · %2$s (%3$s)</string>
+     <string name="models_cc_by_nc_note">Poids sous licence CC BY-NC 4.0 (usage non commercial)</string>
++    <string name="models_wan_import">Importer les fichiers WAN</string>
++    <string name="models_wan_duplicate">Fichier sélectionné deux fois : %1$s</string>
++    <string name="models_wan_pick_files">Sélectionne les deux fichiers GGUF et le fichier SafeTensors d’origine du pack Wan2.2 Turbo.</string>
++    <string name="models_wan_missing_file">Fichier Wan2.2 Turbo manquant ou illisible : %1$s</string>
++    <string name="models_wan_bad_file">Taille ou empreinte SHA-256 incorrecte pour %1$s.</string>
++    <string name="models_wan_dns">Le téléphone ne trouve pas le serveur de téléchargement WAN. Essaie un autre réseau ou importe les fichiers WAN depuis le téléphone.</string>
+     <string name="models_wan_note">Inclut DiT, encodeur texte UMT5 et décodeur TAE (480×832 en local)</string>
+     <string name="moss_canvas_cd">Canevas de mise en page. Glissez pour déplacer, coin inférieur droit pour redimensionner.</string>
+     <string name="image_prompt_tab">Prompt</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 5e3dc96..7032d62 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -364,6 +364,12 @@
+     <string name="bench_source_line">Source: %1$s (%2$s)</string>
+     <string name="bench_ref_line">Base ref: %1$s · %2$s (%3$s)</string>
+     <string name="models_cc_by_nc_note">Weights licensed under CC BY-NC 4.0 (non-commercial use only)</string>
++    <string name="models_wan_import">Import WAN files</string>
++    <string name="models_wan_duplicate">File selected twice: %1$s</string>
++    <string name="models_wan_pick_files">Select the original two GGUF files and the SafeTensors file from the Wan2.2 Turbo pack.</string>
++    <string name="models_wan_missing_file">Wan2.2 Turbo file missing or unreadable: %1$s</string>
++    <string name="models_wan_bad_file">Incorrect size or SHA-256 for %1$s.</string>
++    <string name="models_wan_dns">The phone cannot resolve the WAN download server. Try another network or import the WAN files from your device.</string>
+     <string name="models_wan_note">Includes DiT, UMT5 text encoder &amp; TAE video decoder (480×832 on-device)</string>
+     <string name="moss_canvas_cd">Layout canvas. Drag to move elements, drag bottom-right corner to resize.</string>
+     <string name="image_prompt_tab">Prompt</string>
+diff --git a/app/src/test/java/com/tiggy/qwenimage/data/PackagedModelImportTest.kt b/app/src/test/java/com/tiggy/qwenimage/data/PackagedModelImportTest.kt
+new file mode 100644
+index 0000000..021b132
+--- /dev/null
++++ b/app/src/test/java/com/tiggy/qwenimage/data/PackagedModelImportTest.kt
+@@ -0,0 +1,35 @@
++package com.tiggy.qwenimage.data
++
++import java.io.ByteArrayOutputStream
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class PackagedModelImportTest {
++    private val bytes = "abc".toByteArray()
++    private val digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
++
++    @Test
++    fun copiesOnlyWhenSizeAndDigestMatch() {
++        val destination = ByteArrayOutputStream()
++        val progress = mutableListOf<Long>()
++        assertTrue(copyPackagedModel(bytes.inputStream(), destination, 3, digest) { progress += it })
++        assertArrayEquals(bytes, destination.toByteArray())
++        assertEquals(listOf(0L, 3L), progress)
++    }
++
++    @Test
++    fun rejectsCorruptAndTruncatedFiles() {
++        assertFalse(copyPackagedModel("abd".byteInputStream(), ByteArrayOutputStream(), 3, digest) {})
++        assertFalse(copyPackagedModel(bytes.inputStream(), ByteArrayOutputStream(), 4, digest) {})
++    }
++
++    @Test
++    fun rejectsOverlongInputBeforeWritingPastExpectedSize() {
++        val destination = ByteArrayOutputStream()
++        assertFalse(copyPackagedModel(bytes.inputStream(), destination, 2, digest) {})
++        assertTrue(destination.size() <= 2)
++    }
++}

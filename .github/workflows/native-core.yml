@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/integrate_omni.py'
+      - 'patches/wan-pack-import.patch'
       - '.github/workflows/native-core.yml'
       - 'app/src/main/assets/**'
       - 'app/src/main/java/ai/karma/video/MainActivity.java'
@@ -34,6 +35,7 @@ jobs:
           git -C native checkout --detach FETCH_HEAD
           git -C native submodule update --init --depth 1 third_party/stable-diffusion.cpp third_party/llama.cpp
           git -C native/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
+          git -C native apply "$PWD/patches/wan-pack-import.patch"
           python3 scripts/integrate_omni.py . native
       - uses: actions/cache@v4
         id: native-libs
