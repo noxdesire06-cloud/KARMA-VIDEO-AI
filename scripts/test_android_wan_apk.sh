@@ -83,6 +83,15 @@ grep -q 'Status: ok' "$out/launch.txt"
 tap_text 'Anime ta photo' check
 tap_text 'Choisir une photo' check
 adb exec-out screencap -p > "$out/create.png"
+adb shell mkdir -p /sdcard/Download
+adb push fixture/reference.png /sdcard/Download/karma-photo.png
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/karma-photo.png >/dev/null
+tap_text 'Choisir une photo'
+tap_text 'Show roots'
+tap_text 'Downloads'
+tap_text 'karma-photo.png'
+tap_text 'Changer la photo' check
+adb exec-out screencap -p > "$out/photo.png"
 tap_text 'Résultats'
 tap_text 'Tes vidéos' check
 adb exec-out screencap -p > "$out/results.png"
