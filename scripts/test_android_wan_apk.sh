@@ -90,9 +90,17 @@ done
 [[ -n "$mp4" ]]
 adb exec-out run-as "$package" cat "$mp4" > "$out/wan-android.mp4"
 ffprobe -v error -select_streams v:0 -count_frames \
-    -show_entries stream=codec_name,width,height,nb_read_frames -of json "$out/wan-android.mp4" |
+    -show_entries stream=codec_name,width,height,nb_read_frames:stream_side_data=rotation -of json "$out/wan-android.mp4" |
     tee "$out/export.json"
-jq -e '.streams[0] | .codec_name == "h264" and .width == 256 and .height == 448 and .nb_read_frames == "5"' "$out/export.json"
+jq -e '
+  .streams[0] |
+  ((.side_data_list // []) | map(.rotation // 0) | first // 0) as $rotation |
+  (if ($rotation % 180) != 0 then [.height, .width] else [.width, .height] end) as $display |
+  .codec_name == "h264" and .nb_read_frames == "5" and $display == [256, 448]
+' "$out/export.json"
+ffmpeg -v error -i "$out/wan-android.mp4" -map 0:v -f framehash "$out/framehash.txt"
+unique=$(awk -F, '!/^#/ {gsub(/ /, "", $6); print $6}' "$out/framehash.txt" | sort -u | wc -l)
+[[ "$unique" == 5 ]]
 adb shell input keyevent KEYCODE_BACK
 tap_text 'Open sidebar'
 tap_text 'Models'
