@@ -1,0 +1,77 @@
+name: Image diffusion offline smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/image-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      OMNI_REVISION: b2caa7ca50dfa3f33827f05e2ba251285d36d576
+      IMAGE_MODEL_REVISION: 56ac67e016b599c1eaf5be04e68980ff6bbdfa32
+      IMAGE_MODEL_SHA256: a59b01541f145b1f799390922d99eb1182274e05f9e3037b7f627c5577b78866
+    steps:
+      - uses: actions/cache@v4
+        id: cli
+        with:
+          path: wan-build/bin/sd-cli
+          key: wan-smoke-cli-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.OMNI_REVISION }}
+      - name: Build the same image and video engine used by KARMA
+        if: steps.cli.outputs.cache-hit != 'true'
+        run: |
+          git init omni
+          git -C omni fetch --depth 1 https://github.com/Tiggy-Chan/omni-pocket.git "$OMNI_REVISION"
+          git -C omni checkout --detach FETCH_HEAD
+          git -C omni submodule update --init --depth 1 third_party/stable-diffusion.cpp
+          sd=omni/third_party/stable-diffusion.cpp
+          git -C "$sd" submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
+          for patch in patches/sd-opencl-conv3d-bias.patch patches/sd-piflow-h3.patch; do
+            git -C "$sd" apply "$PWD/omni/$patch"
+          done
+          cmake -S "$sd" -B wan-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DSD_BUILD_EXAMPLES=ON -DSD_WEBP=ON -DSD_WEBM=ON
+          cmake --build wan-build --target sd-cli --parallel 4
+      - uses: actions/cache@v4
+        with:
+          path: image-models/DreamShaper8_LCM_q4_0.gguf
+          key: karma-image-lcm-${{ env.IMAGE_MODEL_SHA256 }}
+      - name: Download once and verify the image-only model
+        run: |
+          mkdir -p image-models
+          model=image-models/DreamShaper8_LCM_q4_0.gguf
+          if [[ ! -s "$model" ]]; then
+            url="https://huggingface.co/haven-ai-companion/dreamshaper8-lcm-gguf/resolve/$IMAGE_MODEL_REVISION/DreamShaper8_LCM_q4_0.gguf"
+            curl --fail --silent --show-error --location --retry 2 --connect-timeout 20 --output "$model.part" "$url"
+            mv "$model.part" "$model"
+          fi
+          printf '%s  %s\n' "$IMAGE_MODEL_SHA256" "$model" | sha256sum --strict -c
+      - name: Measure two offline image profiles
+        run: |
+          if ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          mkdir -p image-result
+          for profile in 384:4 512:8; do
+            IFS=: read -r size steps <<< "$profile"
+            output="image-result/${size}px-${steps}steps"
+            sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
+              -f 'elapsed_seconds=%e\npeak_rss_kib=%M' -o "$output.txt" \
+              "$PWD/wan-build/bin/sd-cli" -m "$PWD/image-models/DreamShaper8_LCM_q4_0.gguf" \
+              --backend cpu -t 4 --steps "$steps" --sampling-method lcm --cfg-scale 2.0 \
+              -W "$size" -H "$size" --seed 42 \
+              -p 'A portrait of a curly-haired musician on a disco stage, purple and amber stage lighting, comic book illustration' \
+              -o "$PWD/$output.png" 2>&1 | tee "$output.log"
+            ffprobe -v error -show_entries stream=width,height -of csv=p=0 "$output.png" | grep -Fx "$size,$size"
+            cat "$output.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: karma-image-offline-${{ github.run_number }}.${{ github.run_attempt }}
+          path: image-result/
+          if-no-files-found: ignore
