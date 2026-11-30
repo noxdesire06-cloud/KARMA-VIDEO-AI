@@ -16,6 +16,9 @@ s = dst.read_text()
 start = s.index('local.setOnClickListener(')
 end = s.index('edit.setOnClickListener', start)
 s = s[:start] + 'local.setOnClickListener(v->{Intent i=new Intent();i.setClassName(this,"com.tiggy.qwenimage.MainActivity");startActivity(i);});' + s[end:]
+listener = 'edit.setOnClickListener(v->{if(exporting)return;'
+edit_launcher = s.index("open.setOnClickListener", s.index(listener))
+s = s[:edit_launcher] + 'if(getIntent().getBooleanExtra("karma_montage",false))edit.post(edit::performClick);' + s[edit_launcher:]
 dst.write_text(s)
 shutil.copytree(karma / "app/src/main/assets", app / "src/main/assets", dirs_exist_ok=True)
 g = app / "build.gradle"
@@ -25,17 +28,16 @@ edit(g, "versionName '0.2.4'", 'versionName "2.0.' + '${System.getenv(\'GITHUB_R
 edit(g, "dependencies {", "dependencies {\n    implementation 'androidx.media3:media3-transformer:1.5.1'")
 m = app / "src/main/AndroidManifest.xml"
 edit(m, 'android:label="@string/app_name"', 'android:label="KARMA VIDEO AI"')
-edit(m, 'android:name=".MainActivity"\n            android:exported="true"', 'android:name=".MainActivity"\n            android:exported="false"')
-edit(m, '            <intent-filter>\n                <action android:name="android.intent.action.MAIN" />\n                <category android:name="android.intent.category.LAUNCHER" />\n            </intent-filter>', '')
-edit(m, '        <service', '''        <activity android:name="ai.karma.video.MainActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <service''')
+edit(m, '        <service', '        <activity android:name="ai.karma.video.MainActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />\n        <service')
 k = app / "src/main/java/com/tiggy/qwenimage/MainActivity.kt"
+edit(k, 'import com.tiggy.qwenimage.ui.QwenApp', 'import com.tiggy.qwenimage.ui.KarmaStudio\nimport com.tiggy.qwenimage.ui.QwenApp')
 edit(k, '        enableEdgeToEdge()', '        viewModel.setDomain(com.tiggy.qwenimage.data.AppDomain.VideoStudio)\n        enableEdgeToEdge()')
+edit(k, '                        QwenApp(viewModel, llmViewModel, decisionViewModel, hubViewModel, kbViewModel)',
+     """                        KarmaStudio(appState, viewModel) {
+                            QwenApp(viewModel, llmViewModel, decisionViewModel, hubViewModel, kbViewModel)
+                        }""")
+for name, package in [("KarmaStudio", "ui"), ("KarmaVideoProfile", "data")]:
+    shutil.copy2(karma / f"native-ui/{name}.kt", app / f"src/main/java/com/tiggy/qwenimage/{package}/{name}.kt")
 # Disable upstream self-update entry point at the manifest level: this APK uses KARMA releases.
 edit(m, '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />', '')
 print("KARMA native source merge prepared")
@@ -113,3 +115,59 @@ edit(test, '    @Test\n    fun addsFirstFrameOnlyWhenProvided()', '''    @Test
 
     @Test
     fun addsFirstFrameOnlyWhenProvided()''')
+
+# Keep the reference and prompt available for retries and profile changes.
+edit(vm, "                videoJobs = it.videoJobs + job,\n                videoSettings = it.videoSettings.copy(prompt = \"\", inputImageUri = null)",
+     "                videoJobs = it.videoJobs + job")
+edit(vm, "    fun setVideoPrompt(prompt: String)",
+     """    fun applyKarmaVideoProfile(profile: com.tiggy.qwenimage.data.KarmaVideoProfile, warm: Boolean) =
+        updateVideoSettings { profile.applyTo(it, warm) }
+
+    fun setVideoPrompt(prompt: String)""")
+
+# Android decodes HEIC and applies the image orientation before handing a bounded PNG to WAN.
+edit(e, "import android.graphics.Bitmap", "import android.graphics.Bitmap\nimport android.graphics.ImageDecoder")
+edit(e, "copyReferenceImage(it, videoId)", "copyReferenceImage(it, videoId, maxOf(settings.width, settings.height))")
+source = e.read_text()
+start = source.index("    private fun copyReferenceImage(")
+end = source.index("    private fun ensureThumbnail(", start)
+e.write_text(source[:start] + """    private fun copyReferenceImage(uri: Uri, videoId: String, outputSide: Int): File {
+        val target = File(context.cacheDir, "video-init-$videoId.png")
+        val maxSide = (outputSide * 2).coerceIn(512, 2048)
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val longest = maxOf(info.size.width, info.size.height)
+            if (longest > maxSide) {
+                decoder.setTargetSize(
+                    (info.size.width * maxSide.toLong() / longest).toInt().coerceAtLeast(1),
+                    (info.size.height * maxSide.toLong() / longest).toInt().coerceAtLeast(1)
+                )
+            }
+        }
+        try {
+            FileOutputStream(target).use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                    "Impossible de préparer la photo pour WAN."
+                }
+            }
+            return target
+        } catch (error: Throwable) {
+            target.delete()
+            throw error
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+""" + source[end:])
+
+upstream_ui = app / "src/main/java/com/tiggy/qwenimage/ui/QwenApp.kt"
+edit(upstream_ui, """    LaunchedEffect(Unit) {
+        AppUpdateManager.autoCheckOnce(context)
+    }
+
+""", "")
+profile_test = app / "src/test/java/com/tiggy/qwenimage/data/KarmaVideoProfileTest.kt"
+profile_test.parent.mkdir(parents=True, exist_ok=True)
+shutil.copy2(karma / "native-ui/KarmaVideoProfileTest.kt", profile_test)

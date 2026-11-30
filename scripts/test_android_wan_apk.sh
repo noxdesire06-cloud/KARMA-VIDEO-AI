@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 package=ai.karma.video
+activity="$package/com.tiggy.qwenimage.MainActivity"
 out=android-test-result
 mkdir -p "$out"
 collect_diagnostics() {
@@ -16,7 +17,7 @@ tap_text() {
         adb exec-out cat /sdcard/karma-screen.xml > "$out/screen.xml"
         if grep -q -i 'Pixel Launcher isn.t responding' "$out/screen.xml"; then
             adb shell am force-stop com.google.android.apps.nexuslauncher
-            adb shell am start -n "$package/.MainActivity"
+            adb shell am start -n "$activity"
             sleep 1
             continue
         fi
@@ -77,18 +78,21 @@ adb shell svc wifi disable
 [[ $(adb shell settings get global airplane_mode_on | tr -d '\r') == 1 ]]
 
 adb shell am force-stop com.google.android.apps.nexuslauncher
-adb shell am start -W -n "$package/.MainActivity" | tee "$out/launch.txt"
+adb shell am start -W -n "$activity" | tee "$out/launch.txt"
 grep -q 'Status: ok' "$out/launch.txt"
-tap_text 'Générer hors ligne'
-tap_text 'Share video' scroll
-tap_text 'Share as MP4'
-for attempt in {1..30}; do
-    mp4=$(adb shell run-as "$package" find cache files -name 'wan-test_*.mp4' | tr -d '\r' | head -1)
-    [[ -z "$mp4" ]] || break
+tap_text 'Anime ta photo' check
+tap_text 'Choisir une photo' check
+adb exec-out screencap -p > "$out/create.png"
+tap_text 'Résultats'
+tap_text 'Tes vidéos' check
+adb exec-out screencap -p > "$out/results.png"
+tap_text 'Exporter MP4'
+gallery=/sdcard/Movies/KARMA/KARMA-wan-test.mp4
+for attempt in {1..45}; do
+    if adb shell test -s "$gallery"; then break; fi
     sleep 1
 done
-[[ -n "$mp4" ]]
-adb exec-out run-as "$package" cat "$mp4" > "$out/wan-android.mp4"
+adb pull "$gallery" "$out/wan-android.mp4"
 ffprobe -v error -select_streams v:0 -count_frames \
     -show_entries stream=codec_name,width,height,nb_read_frames:stream_side_data=rotation -of json "$out/wan-android.mp4" |
     tee "$out/export.json"
@@ -101,8 +105,10 @@ jq -e '
 ffmpeg -v error -i "$out/wan-android.mp4" -map 0:v -f framehash "$out/framehash.txt"
 unique=$(awk -F, '!/^#/ {gsub(/ /, "", $6); print $6}' "$out/framehash.txt" | sort -u | wc -l)
 [[ "$unique" == 5 ]]
-adb shell input keyevent KEYCODE_BACK
-tap_text 'Open sidebar'
-tap_text 'Models'
-tap_text 'Video'
-tap_text 'Import WAN files' check
+tap_text 'OK'
+tap_text 'Modèles'
+tap_text 'Importer les fichiers WAN' check
+adb exec-out screencap -p > "$out/models.png"
+tap_text 'Réglages'
+tap_text 'Autres outils' check
+adb exec-out screencap -p > "$out/settings.png"

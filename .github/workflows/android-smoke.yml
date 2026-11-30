@@ -1,8 +1,5 @@
 name: Android APK offline smoke
 on:
-  push:
-    branches: [main]
-    paths: [".github/workflows/android-smoke.yml", "scripts/test_android_wan_apk.sh"]
   workflow_run:
     workflows: ["KARMA Native Core"]
     types: [completed]

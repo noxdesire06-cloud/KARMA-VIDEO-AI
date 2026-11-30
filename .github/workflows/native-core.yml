@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/integrate_omni.py'
+      - 'native-ui/**'
       - 'patches/wan-pack-import.patch'
       - 'patches/wan-mp4-export.patch'
       - '.github/workflows/native-core.yml'
@@ -69,7 +70,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
           grep -q "package: name='ai.karma.video'" apk-badging.txt
-          grep -q "launchable-activity: name='ai.karma.video.MainActivity'" apk-badging.txt
+          grep -q "launchable-activity: name='com.tiggy.qwenimage.MainActivity'" apk-badging.txt
           python3 - <<'PY'
           import zipfile, struct
           with zipfile.ZipFile("native/app/build/outputs/apk/debug/app-debug.apk") as z:
