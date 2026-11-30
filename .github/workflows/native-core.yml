@@ -1,0 +1,51 @@
+name: KARMA Native Core
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/integrate_omni.py'
+      - '.github/workflows/native-core.yml'
+concurrency:
+  group: karma-native-core
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Fetch pinned upstream
+        run: |
+          git clone https://github.com/Tiggy-Chan/omni-pocket.git native
+          git -C native checkout b2caa7ca50dfa3f33827f05e2ba251285d36d576
+          git -C native submodule update --init --depth 1 third_party/stable-diffusion.cpp third_party/llama.cpp
+          git -C native/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
+          python3 scripts/integrate_omni.py . native
+      - name: Install Android toolchain
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - name: Build native inference
+        working-directory: native
+        run: |
+          bash scripts/prepare_llama.sh
+          ANDROID_NDK="$ANDROID_HOME/ndk/28.2.13676358" JOBS=4 bash scripts/build_sd_android.sh
+          ANDROID_NDK="$ANDROID_HOME/ndk/28.2.13676358" JOBS=4 bash scripts/build_yue2_android.sh
+      - name: Test and assemble
+        working-directory: native
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - name: Package single APK
+        run: |
+          mkdir -p dist
+          cp native/app/build/outputs/apk/debug/app-debug.apk "dist/KARMA-VIDEO-AI-v2.0.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.apk"
+          cd dist
+          sha256sum *.apk > APK-SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KARMA-NATIVE-v2.0.${{ github.run_number }}.${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
