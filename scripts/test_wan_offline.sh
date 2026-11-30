@@ -29,16 +29,23 @@ if [[ ${1:-} == weights && $# == 3 ]]; then
     exit 0
 fi
 
-if [[ ${1:-} != render || $# != 4 ]]; then
-    echo "Usage: $0 weights MANIFEST MODEL_DIR | render SD_CLI MODEL_DIR OUTPUT_DIR" >&2
+if [[ ${1:-} != render || ( $# != 4 && $# != 5 ) ]]; then
+    echo "Usage: $0 weights MANIFEST MODEL_DIR | render SD_CLI MODEL_DIR OUTPUT_DIR [preview|standard|detail]" >&2
     exit 2
 fi
+
+case "${5:-preview}" in
+    preview)  width=256; height=448; frames=5; steps=1 ;;
+    standard) width=320; height=576; frames=17; steps=4 ;;
+    detail)   width=480; height=832; frames=33; steps=4 ;;
+    *) echo "Unknown WAN profile" >&2; exit 2 ;;
+esac
 
 cli=$(realpath "$2")
 models=$(realpath "$3")
 mkdir -p "$4"
 output=$(realpath "$4")
-ffmpeg -y -v error -f lavfi -i 'testsrc2=size=256x448:rate=1' \
+ffmpeg -y -v error -f lavfi -i "testsrc2=size=${width}x${height}:rate=1" \
     -frames:v 1 -threads 1 "$output/reference.png"
 # Run inference as the current user in an isolated network namespace.
 sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
@@ -47,14 +54,15 @@ sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     --diffusion-model "$models/Wan2_2-TI2V-5B-Turbo-Q4_0.gguf" \
     --t5xxl "$models/umt5-xxl-encoder-Q3_K_S.gguf" \
     --taesd "$models/taew2_2.safetensors" --backend cpu --params-backend disk --vae-tiling \
-    -t 4 -W 256 -H 448 --video-frames 5 --fps 16 --steps 1 --seed 42 \
+    -t 4 -W "$width" -H "$height" --video-frames "$frames" --fps 16 --steps "$steps" --seed 42 \
     --cfg-scale 1 --sampling-method euler --flow-shift 5 \
     -i "$output/reference.png" -p 'A colorful scene with distinct moving shapes.' \
     -o "$output/result.webm" 2>&1 | tee "$output/wan.log"
 ffprobe -v error -select_streams v:0 -count_frames \
     -show_entries stream=width,height,nb_read_frames -of json "$output/result.webm" |
     tee "$output/video.json"
-jq -e '.streams[0] | .width == 256 and .height == 448 and .nb_read_frames == "5"' "$output/video.json"
+jq -e --argjson width "$width" --argjson height "$height" --arg frames "$frames" \
+    '.streams[0] | .width == $width and .height == $height and .nb_read_frames == $frames' "$output/video.json"
 ffmpeg -y -v error -i "$output/result.webm" -map 0:v:0 -f framehash "$output/frames.txt"
 unique_frames=$(awk -F, '!/^#/ {gsub(/ /, "", $6); print $6}' "$output/frames.txt" | sort -u | wc -l)
 [[ "$unique_frames" -gt 1 ]]

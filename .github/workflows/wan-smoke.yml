@@ -65,8 +65,10 @@ jobs:
         with:
           path: wan-models
           key: ${{ steps.weights.outputs.cache-primary-key }}
-      - name: Generate five frames from an input image without network
-        run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result
+      - name: Measure the 17-frame Standard profile
+        run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/standard standard
+      - name: Measure the 33-frame Detailed profile
+        run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/detail detail
       - uses: actions/upload-artifact@v4
         if: always()
         with:
