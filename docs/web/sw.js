@@ -1,4 +1,4 @@
-const CACHE = 'karma-one-shell-v4';
+const CACHE = 'karma-one-shell-v5';
 const SHELL = ['./', './index.html', './studio.css', './studio.mjs', './forge.mjs', './montage.mjs', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './FORGE-NOTICE.txt'];
 

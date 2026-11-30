@@ -21,6 +21,8 @@ let storage;
 let prepared = '';
 let montage = { clips: [], ratio: '9:16', sound: '', offset: 0 };
 let montageJob;
+let agnesEnabled = false;
+let agnesRunning = false;
 
 const openStorage = () => new Promise((resolve, reject) => {
   const request = indexedDB.open('karma-one-studio', 2);
@@ -52,6 +54,133 @@ function draft() {
 
 function status(message) { $('status').textContent = message; }
 
+const agnesStorageKey = project => 'karma-agnes-job:' + project;
+
+function renderAgnesButton() {
+  const videoMode = $('mode').value === 'Photo vers vidéo';
+  let pending = false;
+  try { pending = !!localStorage.getItem(agnesStorageKey(id)); } catch { /* Local planning remains available. */ }
+  const online = videoMode && (agnesEnabled || pending);
+  $('plan').textContent = !online ? 'Préparer la création' : pending ? 'Reprendre le rendu' : 'Générer';
+  $('plan').disabled = online && agnesRunning;
+}
+
+async function agnesRequest(route, data) {
+  const options = data === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+  };
+  const response = await fetch('./api/agnes/' + route, { ...options, cache: 'no-store', signal: AbortSignal.timeout(48_000) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Demande Agnès impossible.');
+  return result;
+}
+
+async function refreshAgnes() {
+  try {
+    const relay = await agnesRequest('status');
+    agnesEnabled = relay.configured && relay.generationEnabled && (await agnesRequest('access')).available === true;
+  } catch { agnesEnabled = false; }
+  renderAgnesButton();
+}
+
+async function runAgnes(project, key) {
+  const report = message => { if (id === project) status(message); };
+  let task = JSON.parse(localStorage.getItem(key));
+  if (!task) {
+    if (!agnesEnabled) return report('La génération Agnès est verrouillée.');
+    const description = $('prompt').value.trim();
+    if (!description) return report('Écris une description.');
+    const first_frame = window.prompt('Adresse HTTPS de la photo à envoyer à Agnès.');
+    if (first_frame === null) return;
+    try { if (new URL(first_frame).protocol !== 'https:') throw new Error(); }
+    catch { return report('Agnès demande une adresse HTTPS accessible pour la photo.'); }
+    localStorage.setItem(key, JSON.stringify({ state: 'submitting' }));
+    report('Envoi du rendu à Agnès…');
+    const accepted = await agnesRequest('videos', {
+      first_frame, prompt: description + ' Conserve le visage, la coiffure et les vêtements.'
+    });
+    if (typeof accepted.receipt !== 'string' || !accepted.receipt) throw new Error('Reçu manquant. Vérifie les tâches dans Agnès.');
+    task = { receipt: accepted.receipt, filename: 'KARMA-Agnès-' + Date.now() + '.mp4' };
+    localStorage.setItem(key, JSON.stringify(task));
+  }
+  if (!task.receipt) return report('Envoi précédent incertain. Vérifie les tâches dans Agnès avant tout autre envoi.');
+  for (let attempt = 0; attempt < 60 && id === project; attempt++) {
+    const result = await agnesRequest('result', { receipt: task.receipt });
+    if (result.state === 'failed') {
+      localStorage.removeItem(key);
+      return report('Agnès indique que le rendu a échoué.');
+    }
+    if (result.state === 'completed') {
+      const url = new URL(result.url);
+      if (url.protocol !== 'https:') throw new Error('Adresse du MP4 invalide.');
+      if (id !== project) return;
+      const link = $('handoff').querySelector('a');
+      link.href = url.href;
+      link.textContent = 'Ouvrir ou télécharger le MP4';
+      $('prepared').textContent = 'Vidéo Agnès terminée.';
+      $('copy').hidden = true;
+      $('handoff').hidden = false;
+      try {
+        if (!ready) throw new Error();
+        if (!task.filename) {
+          task.filename = 'KARMA-Agnès-' + Date.now() + '.mp4';
+          localStorage.setItem(key, JSON.stringify(task));
+        }
+        const reply = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(30_000) });
+        if (!reply.ok || !reply.body) throw new Error();
+        const reader = reply.body.getReader();
+        const chunks = [];
+        let length = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          length += value.byteLength;
+          if (length > 100 * 1024 * 1024 || id !== project) {
+            await reader.cancel();
+            throw new Error();
+          }
+          chunks.push(value);
+        }
+        reader.releaseLock();
+        const video = new File(chunks, task.filename, { type: 'video/mp4' });
+        if (await video.slice(4, 8).text() !== 'ftyp' || id !== project) throw new Error();
+        if (!assets.some(file => file.name === task.filename)) assets = [...assets, video];
+        renderAssets();
+        scheduleSave();
+        if (!await saveNow()) throw new Error();
+        localStorage.removeItem(key);
+        return report('MP4 disponible dans la bibliothèque.');
+      } catch {
+        return report('MP4 disponible via le lien. Tu peux reprendre le téléchargement sans relancer le rendu.');
+      }
+    }
+    report('Rendu Agnès en cours…');
+    await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+  report('Suivi en pause. Utilise Reprendre le rendu.');
+}
+
+async function onPlan() {
+  const project = id;
+  const key = agnesStorageKey(project);
+  let pending = false;
+  try { pending = !!localStorage.getItem(key); } catch { /* Local planning works without access to localStorage. */ }
+  if ($('mode').value !== 'Photo vers vidéo' || (!agnesEnabled && !pending)) return prepare();
+  if (agnesRunning) return;
+  if (!navigator.locks) return status('Utilise Chrome pour protéger le rendu des envois en double.');
+  agnesRunning = true;
+  renderAgnesButton();
+  try {
+    await navigator.locks.request(key, { ifAvailable: true }, lock => lock
+      ? runAgnes(project, key) : status('Ce projet est déjà traité dans un autre onglet.'));
+  } catch (error) {
+    if (id === project) status(error.message || 'Échec de la demande Agnès.');
+  } finally {
+    agnesRunning = false;
+    renderAgnesButton();
+  }
+}
+
 function saveNow() {
   if (timer === undefined) return writes;
   clearTimeout(timer);
@@ -65,9 +194,11 @@ function saveNow() {
         try { localStorage.setItem(draftKey, id); } catch { /* IndexedDB is the source of truth. */ }
         $('storage-status').textContent = 'Sauvegardé sur cet appareil';
       }
+      return true;
     } catch (error) {
       $('storage-status').textContent = 'Sauvegarde impossible';
       status(error.message);
+      return false;
     }
   });
   return writes;
@@ -124,12 +255,17 @@ function restore(project = {}) {
   clearPreparation();
   renderAssets();
   renderScenes();
+  renderAgnesButton();
 }
 
 function clearPreparation() {
   $('handoff').hidden = true;
   $('prepared').textContent = '';
   prepared = '';
+  $('copy').hidden = false;
+  const link = $('handoff').querySelector('a');
+  link.href = 'https://www.agnes-ai.com/';
+  link.textContent = 'Ouvrir Agnès AI';
 }
 
 function kind(file) {
@@ -317,7 +453,8 @@ $('media').onchange = event => {
   status(accepted.length ? `${assets.length} médias dans le projet.` : 'Choisis une image, une vidéo ou un fichier audio.');
 };
 
-$('plan').onclick = prepare;
+$('plan').onclick = onPlan;
+$('mode').addEventListener('change', renderAgnesButton);
 for (const [control, key] of [['montage-sound', 'sound'], ['montage-ratio', 'ratio'], ['montage-offset', 'offset']]) {
   $(control).onchange = () => {
     const value = $(control).value;
@@ -413,3 +550,4 @@ try {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => { /* Online use remains available. */ });
 }
+refreshAgnes();
