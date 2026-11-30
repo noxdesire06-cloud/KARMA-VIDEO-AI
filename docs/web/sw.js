@@ -1,5 +1,5 @@
-const CACHE = 'karma-one-shell-v2';
-const SHELL = ['./', './index.html', './studio.css', './studio.mjs', './forge.mjs', './manifest.webmanifest',
+const CACHE = 'karma-one-shell-v3';
+const SHELL = ['./', './index.html', './studio.css', './studio.mjs', './forge.mjs', './montage.mjs', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './FORGE-NOTICE.txt'];
 
 self.addEventListener('install', event => {

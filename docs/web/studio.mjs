@@ -1,4 +1,5 @@
 import { buildPromptFromSteps } from './forge.mjs';
+import { exportMontage } from './montage.mjs';
 
 const $ = id => document.getElementById(id);
 const fields = ['name', 'mode', 'prompt', 'ratio', 'duration', 'style', 'identity'];
@@ -18,6 +19,8 @@ let timer;
 let writes = Promise.resolve();
 let storage;
 let prepared = '';
+let montage = { clips: [], ratio: '9:16', sound: '', offset: 0 };
+let montageJob;
 
 const openStorage = () => new Promise((resolve, reject) => {
   const request = indexedDB.open('karma-one-studio', 2);
@@ -43,7 +46,8 @@ function store(mode, action) {
 
 function draft() {
   const values = Object.fromEntries(fields.map(key => [key, $(key).value]));
-  return { ...values, id, duration: Number(values.duration), assets, scenes: structuredClone(scenes), updated: Date.now() };
+  return { ...values, id, duration: Number(values.duration), assets, scenes: structuredClone(scenes),
+    montage: structuredClone(montage), updated: Date.now() };
 }
 
 function status(message) { $('status').textContent = message; }
@@ -110,9 +114,11 @@ async function listProjects() {
 }
 
 function restore(project = {}) {
+  montageJob?.abort();
   id = project.id ?? crypto.randomUUID();
   assets = project.assets ?? [];
   scenes = project.scenes ?? [];
+  montage = project.montage ?? { clips: [], ratio: '9:16', sound: '', offset: 0 };
   for (const key of fields) $(key).value = project[key] ?? defaults[key];
   try { localStorage.setItem(draftKey, id); } catch { /* IndexedDB remains available. */ }
   clearPreparation();
@@ -131,6 +137,46 @@ function kind(file) {
   if (file.type.startsWith('video/')) return 'video';
   if (file.type.startsWith('audio/')) return 'audio';
   return null;
+}
+
+const assetKey = file => JSON.stringify([file.name, file.size, file.lastModified]);
+
+function renderMontage() {
+  const fileByKey = new Map(assets.map(file => [assetKey(file), file]));
+  const list = $('montage-clips');
+  list.replaceChildren();
+  montage.clips = montage.clips.filter(key => fileByKey.has(key));
+  montage.clips.forEach((key, index) => {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = `${index + 1}. ${fileByKey.get(key).name}`;
+    item.append(label);
+    for (const [direction, caption] of [[-1, 'Monter'], [1, 'Descendre'], [0, 'Retirer']]) {
+      const target = index + direction;
+      const button = document.createElement('button');
+      button.textContent = caption;
+      button.setAttribute('aria-label', `${caption} le plan ${index + 1}`);
+      button.disabled = !!montageJob || target < 0 || target >= montage.clips.length;
+      button.onclick = () => {
+        montage.clips.splice(index, 1);
+        if (direction) montage.clips.splice(target, 0, key);
+        renderMontage();
+        scheduleSave();
+      };
+      item.append(button);
+    }
+    list.append(item);
+  });
+  const sounds = assets.filter(file => kind(file) === 'audio');
+  if (montage.sound && montage.sound !== 'mute' && !sounds.some(file => assetKey(file) === montage.sound)) montage.sound = '';
+  $('montage-sound').replaceChildren(new Option('Son des vidéos', ''), new Option('Sans son', 'mute'),
+    ...sounds.map(file => new Option(file.name, assetKey(file))));
+  $('montage-sound').value = montage.sound;
+  $('montage-ratio').value = montage.ratio;
+  $('montage-offset').value = montage.offset;
+  $('offset-field').hidden = !montage.sound || montage.sound === 'mute';
+  for (const control of ['montage-ratio', 'montage-sound', 'montage-offset']) $(control).disabled = !!montageJob;
+  $('montage-export').disabled = !!montageJob || !montage.clips.length;
 }
 
 function renderAssets() {
@@ -164,6 +210,21 @@ function renderAssets() {
       name.textContent = file.name;
       card.append(media, name);
       if (target === 'gallery') {
+        if (type === 'video') {
+          const add = document.createElement('button');
+          add.textContent = 'Ajouter au montage';
+          add.onclick = () => {
+            if (montageJob) return;
+            if (montage.clips.includes(assetKey(file))) {
+              $('montage-status').textContent = 'Cette vidéo est déjà dans le montage.';
+              return;
+            }
+            montage.clips.push(assetKey(file));
+            renderMontage();
+            scheduleSave();
+          };
+          card.append(add, ' ');
+        }
         const download = document.createElement('a');
         download.className = 'button';
         download.href = media.src;
@@ -172,6 +233,7 @@ function renderAssets() {
         const remove = document.createElement('button');
         remove.textContent = 'Retirer du projet';
         remove.onclick = () => {
+          if (montageJob) return;
           assets = assets.filter(item => item !== file);
           clearPreparation();
           renderAssets();
@@ -182,6 +244,7 @@ function renderAssets() {
       $(target).append(card);
     }
   }
+  renderMontage();
 }
 
 function renderScenes() {
@@ -255,6 +318,48 @@ $('media').onchange = event => {
 };
 
 $('plan').onclick = prepare;
+for (const [control, key] of [['montage-sound', 'sound'], ['montage-ratio', 'ratio'], ['montage-offset', 'offset']]) {
+  $(control).onchange = () => {
+    const value = $(control).value;
+    montage[key] = key === 'offset' ? Math.max(0, Number(value) || 0) : value;
+    renderMontage();
+    scheduleSave();
+  };
+}
+$('montage-export').onclick = async () => {
+  if (montageJob) return;
+  const projectId = id;
+  const files = new Map(assets.map(file => [assetKey(file), file]));
+  const job = new AbortController();
+  montageJob = job;
+  renderMontage();
+  const meter = $('montage-progress');
+  const message = $('montage-status');
+  meter.value = 0;
+  meter.hidden = $('montage-cancel').hidden = false;
+  message.textContent = 'Export en cours. Garde cet onglet ouvert.';
+  try {
+    const result = await exportMontage({
+      clips: montage.clips.map(key => files.get(key)),
+      soundtrack: montage.sound === 'mute' ? 'mute' : files.get(montage.sound),
+      musicOffset: montage.offset, ratio: montage.ratio, signal: job.signal,
+      progress: value => { meter.value = value; }
+    });
+    if (id !== projectId) return;
+    const name = $('name').value.trim().replace(/[^\p{L}\p{N}-]+/gu, '-').slice(0, 60) || 'KARMA';
+    assets = [...assets, new File([result.file], `${name}-montage.mp4`, { type: result.file.type })];
+    renderAssets();
+    scheduleSave();
+    message.textContent = `MP4 prêt dans la bibliothèque · ${result.audioCodec}.`;
+  } catch (error) {
+    message.textContent = job.signal.aborted ? 'Export interrompu.' : (error?.message || 'Échec de l’export MP4.');
+  } finally {
+    montageJob = undefined;
+    meter.hidden = $('montage-cancel').hidden = true;
+    renderMontage();
+  }
+};
+$('montage-cancel').onclick = () => montageJob?.abort();
 $('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(prepared);
@@ -285,7 +390,10 @@ for (const key of fields) $(key).addEventListener('input', () => {
 });
 for (const button of document.querySelectorAll('nav button')) button.onclick = () => show(button.dataset.page);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && timer !== undefined) saveNow();
+  if (document.visibilityState === 'hidden') {
+    if (timer !== undefined) saveNow();
+    montageJob?.abort();
+  }
 });
 
 renderAssets();

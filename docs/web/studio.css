@@ -44,6 +44,10 @@ summary{cursor:pointer;min-height:36px;color:var(--muted)}
 #scenes,.list{display:grid;gap:8px}
 .list{list-style:none;padding:0;margin:0}
 .list button{text-align:left}
+#montage-clips{margin:12px 0 16px}
+#montage-clips li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;overflow-wrap:anywhere}
+#montage-clips li span{flex:1 1 11rem}
+#montage-progress{display:block;width:100%;margin:12px 0;accent-color:var(--accent)}
 [hidden]{display:none!important}
 @media(max-width:720px){.workspace{grid-template-columns:1fr}}
 @media(max-width:400px){nav button{padding-inline:8px;font-size:13px}.brand{gap:7px;letter-spacing:.03em}header .quiet{font-size:.75rem}}
