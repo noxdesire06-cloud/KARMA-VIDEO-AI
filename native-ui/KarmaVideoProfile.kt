@@ -13,11 +13,11 @@ enum class KarmaVideoProfile(
     Standard("Standard", 320, 576, 17, 4, 4),
     Detail("Détaillé", 480, 832, 33, 4, 4);
 
-    fun applyTo(settings: VideoSettings, warm: Boolean): VideoSettings = settings.copy(
+    fun applyTo(settings: VideoSettings, warm: Boolean, fiveSeconds: Boolean = false): VideoSettings = settings.copy(
         modelId = "",
         width = width,
         height = height,
-        numFrames = frames,
+        numFrames = if (fiveSeconds) 29 else frames,
         fps = 16,
         steps = steps,
         cfgScale = 1f,

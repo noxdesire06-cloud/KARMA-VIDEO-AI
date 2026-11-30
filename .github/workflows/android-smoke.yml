@@ -48,6 +48,14 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 46354100948
           path: fixture
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'workflow_run'
+        with:
+          pattern: KARMA-SEQTEST-*
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.native.outputs.id }}
+          merge-multiple: true
+          path: sequence-test
       - name: Install offline export verifier
         run: |
           if ! command -v ffprobe; then
@@ -68,7 +76,11 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 4
           disable-animations: true
-          script: bash scripts/test_android_wan_apk.sh
+          script: |
+            bash scripts/test_android_wan_apk.sh
+            if compgen -G 'sequence-test/*.apk' > /dev/null; then
+              bash scripts/test_android_wan_sequence.sh sequence-test/*.apk
+            fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

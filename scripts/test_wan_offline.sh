@@ -30,7 +30,7 @@ if [[ ${1:-} == weights && $# == 3 ]]; then
 fi
 
 if [[ ${1:-} != render || ( $# != 4 && $# != 5 ) ]]; then
-    echo "Usage: $0 weights MANIFEST MODEL_DIR | render SD_CLI MODEL_DIR OUTPUT_DIR [preview|standard|detail]" >&2
+    echo "Usage: $0 weights MANIFEST MODEL_DIR | render SD_CLI MODEL_DIR OUTPUT_DIR [preview|standard|detail|segment|segment-end]" >&2
     exit 2
 fi
 
@@ -38,6 +38,8 @@ case "${5:-preview}" in
     preview)  width=256; height=448; frames=5; steps=1 ;;
     standard) width=320; height=576; frames=17; steps=4 ;;
     detail)   width=480; height=832; frames=33; steps=4 ;;
+    segment)  width=256; height=448; frames=29; steps=1 ;;
+    segment-end) width=256; height=448; frames=25; steps=1 ;;
     *) echo "Unknown WAN profile" >&2; exit 2 ;;
 esac
 
@@ -45,8 +47,12 @@ cli=$(realpath "$2")
 models=$(realpath "$3")
 mkdir -p "$4"
 output=$(realpath "$4")
-ffmpeg -y -v error -f lavfi -i "testsrc2=size=${width}x${height}:rate=1" \
-    -frames:v 1 -threads 1 "$output/reference.png"
+if [[ -n "${WAN_REFERENCE_FILE:-}" ]]; then
+    cp "$WAN_REFERENCE_FILE" "$output/reference.png"
+else
+    ffmpeg -y -v error -f lavfi -i "testsrc2=size=${width}x${height}:rate=1" \
+        -frames:v 1 -threads 1 "$output/reference.png"
+fi
 # Run inference as the current user in an isolated network namespace.
 sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     -f 'elapsed_seconds=%e\npeak_rss_kib=%M' -o "$output/runtime.txt" \
@@ -54,7 +60,7 @@ sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     --diffusion-model "$models/Wan2_2-TI2V-5B-Turbo-Q4_0.gguf" \
     --t5xxl "$models/umt5-xxl-encoder-Q3_K_S.gguf" \
     --taesd "$models/taew2_2.safetensors" --backend cpu --params-backend disk --vae-tiling \
-    -t 4 -W "$width" -H "$height" --video-frames "$frames" --fps 16 --steps "$steps" --seed 42 \
+    -t 4 -W "$width" -H "$height" --video-frames "$frames" --fps 16 --steps "$steps" --seed "${WAN_SEED:-42}" \
     --cfg-scale 1 --sampling-method euler --flow-shift 5 \
     -i "$output/reference.png" -p 'A colorful scene with distinct moving shapes.' \
     -o "$output/result.webm" 2>&1 | tee "$output/wan.log"

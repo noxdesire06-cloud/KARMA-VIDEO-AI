@@ -76,6 +76,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(StudioTab.Create) }
     var profile by rememberSaveable { mutableStateOf(KarmaVideoProfile.Preview) }
+    var fiveSeconds by rememberSaveable { mutableStateOf(false) }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
@@ -131,7 +132,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
-                                    CreateControls(state, viewModel, profile, { tab = StudioTab.Models }, { message = it })
+                                    CreateControls(state, viewModel, profile, fiveSeconds, { tab = StudioTab.Models }, { message = it })
                                 }
                             }
                         }
@@ -170,7 +171,11 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         StudioTitle(tab, state.wanModelStatus?.ready == true)
                         when (tab) {
                             StudioTab.Create -> CreatePage(
-                                state, viewModel, profile, { profile = it },
+                                state, viewModel, profile, { profile = it }, fiveSeconds,
+                                { enabled ->
+                                    fiveSeconds = enabled
+                                    if (enabled && profile == KarmaVideoProfile.Preview) profile = KarmaVideoProfile.Standard
+                                },
                                 { tab = StudioTab.Results }, { message = it }
                             )
                             StudioTab.Results -> ResultsPage(
@@ -259,6 +264,8 @@ private fun CreatePage(
     viewModel: QwenViewModel,
     profile: KarmaVideoProfile,
     onProfile: (KarmaVideoProfile) -> Unit,
+    fiveSeconds: Boolean,
+    onFiveSeconds: (Boolean) -> Unit,
     onResults: () -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -318,14 +325,24 @@ private fun CreatePage(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             KarmaVideoProfile.entries.forEach { option ->
                 FilterChip(
-                    selected = profile == option, onClick = { onProfile(option) }, enabled = allowEdit,
+                    selected = profile == option, onClick = { onProfile(option) },
+                    enabled = allowEdit && (!fiveSeconds || option != KarmaVideoProfile.Preview),
                     label = { Text(option.label, maxLines = 1) },
                     modifier = Modifier.weight(1f)
                 )
             }
         }
-        Text("${profile.width} × ${profile.height} · ${profile.frames} images · 16 i/s",
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !fiveSeconds, enabled = allowEdit,
+                onClick = { onFiveSeconds(false) }, label = { Text("Court") })
+            FilterChip(selected = fiveSeconds, enabled = allowEdit,
+                onClick = { onFiveSeconds(true) }, label = { Text("5 secondes") })
+        }
+        val frames = if (fiveSeconds) 80 else profile.frames
+        Text("${profile.width} × ${profile.height} · $frames images · 16 i/s",
             color = StudioColors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        if (fiveSeconds) Text("Le rendu se fait en trois segments. Le profil Détaillé peut être long.",
+            style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
         if (profile == KarmaVideoProfile.Preview) {
             Text("Vérifie le mouvement avec un essai très court.", style = MaterialTheme.typography.bodySmall)
         }
@@ -344,6 +361,7 @@ private fun CreateControls(
     state: QwenUiState,
     viewModel: QwenViewModel,
     profile: KarmaVideoProfile,
+    fiveSeconds: Boolean,
     onModels: () -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -356,7 +374,8 @@ private fun CreateControls(
             val progress = task.progress
             if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             else LinearProgressIndicator(progress = { progress.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
-            Text(if (progress == null) "Génération en cours sur le téléphone…" else "Génération · $progress %")
+            val stage = task.status.takeIf { it.startsWith("Segment ") || it.startsWith("Assemblage") }
+            Text(listOfNotNull(stage, progress?.let { "$it %" }).joinToString(" · ").ifBlank { "Génération en cours sur le téléphone…" })
             OutlinedButton(viewModel::cancelVideoGeneration, modifier = Modifier.fillMaxWidth()) { Text("Arrêter") }
         }
         !ready -> Button(onModels, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
@@ -369,8 +388,8 @@ private fun CreateControls(
                 if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
                     onMessage("Le téléphone est trop chaud pour démarrer une génération. Réessaie après refroidissement.")
                 } else {
-                    viewModel.applyKarmaVideoProfile(profile, thermal >= PowerManager.THERMAL_STATUS_MODERATE)
-                    viewModel.startVideoGeneration()
+                    viewModel.applyKarmaVideoProfile(profile, thermal >= PowerManager.THERMAL_STATUS_MODERATE, fiveSeconds)
+                    viewModel.startVideoGeneration(fiveSeconds)
                 }
             },
             enabled = settings.inputImageUri != null && settings.prompt.isNotBlank(),

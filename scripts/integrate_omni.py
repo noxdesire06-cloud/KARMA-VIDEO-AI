@@ -137,8 +137,8 @@ edit(test, '    @Test\n    fun addsFirstFrameOnlyWhenProvided()', '''    @Test
 edit(vm, "                videoJobs = it.videoJobs + job,\n                videoSettings = it.videoSettings.copy(prompt = \"\", inputImageUri = null)",
      "                videoJobs = it.videoJobs + job")
 edit(vm, "    fun setVideoPrompt(prompt: String)",
-     """    fun applyKarmaVideoProfile(profile: com.tiggy.qwenimage.data.KarmaVideoProfile, warm: Boolean) =
-        updateVideoSettings { profile.applyTo(it, warm) }
+     """    fun applyKarmaVideoProfile(profile: com.tiggy.qwenimage.data.KarmaVideoProfile, warm: Boolean, fiveSeconds: Boolean = false) =
+        updateVideoSettings { profile.applyTo(it, warm, fiveSeconds) }
 
     fun setVideoPrompt(prompt: String)""")
 
@@ -214,3 +214,129 @@ edit(worker, '    private fun sendCancel(remote: Messenger)', '''    private fun
     }
 
     private fun sendCancel(remote: Messenger)''')
+
+# Keep the sequence option on a single job. Advanced single-clip controls keep their existing flow.
+shutil.copy2(karma / "native-ui/WanSequence.kt", e.parent / "WanSequence.kt")
+edit(v, '''data class VideoJob(
+    val id: String = UUID.randomUUID().toString(),''', '''data class VideoJob(
+    val id: String = UUID.randomUUID().toString(),
+    val wanFiveSeconds: Boolean = false,''')
+edit(vm, '''    fun startVideoGeneration() {
+        if (rejectIfBusy(TaskDomain.Video)) return''', '''    fun startVideoGeneration() = startVideoGeneration(false)
+
+    fun startVideoGeneration(fiveSeconds: Boolean) {
+        if (rejectIfBusy(TaskDomain.Video)) return''')
+edit(vm, '''        val job = VideoJob(
+            id = UUID.randomUUID().toString(),''', '''        val job = VideoJob(
+            id = UUID.randomUUID().toString(),
+            wanFiveSeconds = fiveSeconds,''')
+
+edit(e, 'import android.os.Build', 'import android.os.Build\nimport android.os.PowerManager')
+edit(e, 'import android.graphics.ImageDecoder', 'import android.graphics.ImageDecoder\nimport com.tiggy.qwenimage.data.ResumableHttpDownloader\nimport java.security.MessageDigest')
+edit(e, '        val worker = InferenceWorkerClient(context)\n', '')
+edit(e, '''                fallbackDuration = settings.numFrames.toFloat() / effectiveFps,''', '''                fallbackDuration = if (job.wanFiveSeconds) 5f else settings.numFrames.toFloat() / effectiveFps,''')
+edit(e, '''            val command = buildSdCliVideoCommand(options)
+''', '')
+video_source = e.read_text()
+render_start = video_source.index('            activeWorker = worker')
+render_end = video_source.index('            if (outputFile.exists()', render_start)
+render_body = video_source[render_start:render_end]
+render_body = '\n'.join(line[4:] if line.startswith('    ') else line for line in render_body.splitlines())
+render_body = (render_body.replace('jobId = videoId,', 'jobId = jobId,')
+                          .replace('partialFile.length()', 'options.output.length()')
+                          .replace('if (useOpenCl)', 'if (options.useOpenCl)'))
+video_source = video_source[:render_start] + """            if (job.wanFiveSeconds) {
+                renderWanSequence(settings, options, videoId, onUpdate)
+            } else {
+                renderNativeVideo(options, videoId, onUpdate)
+            }
+""" + video_source[render_end:]
+insertion = video_source.index('    private data class ResolvedVideoWeights(')
+e.write_text(video_source[:insertion] + """    private suspend fun renderNativeVideo(
+        options: SdCliVideoOptions,
+        jobId: String,
+        onUpdate: (EngineUpdate) -> Unit
+    ) {
+        val worker = InferenceWorkerClient(context)
+        val command = buildSdCliVideoCommand(options)
+""" + render_body + """
+    }
+
+    private suspend fun renderWanSequence(
+        settings: VideoSettings,
+        options: SdCliVideoOptions,
+        videoId: String,
+        onUpdate: (EngineUpdate) -> Unit
+    ) {
+        require(settings.modelId.isBlank() && options.arch == VideoModelArch.WAN)
+        require(settings.fps == WanSequence.FPS && settings.numFrames == WanSequence.SEGMENT_FRAMES)
+        val op = currentCoroutineContext()
+        val reference = requireNotNull(options.initImage) { "Choisis une photo pour démarrer la séquence." }
+        val recipe = settings.copy(inputImageUri = null, threads = 4).toJson().toString()
+        val referenceHash = ResumableHttpDownloader.sha256(reference, op)
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest(("wan-sequence-v1:" + referenceHash + ":" + recipe).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val work = File(context.filesDir, "wan_sequence_pending/$key")
+        check(work.isDirectory || work.mkdirs()) { "Impossible de créer le dossier de reprise WAN." }
+        val segments = (0 until WanSequence.SEGMENTS).map { File(work, "segment-$it.webm") }
+        val bridge = File(work, "dernier.png")
+        try {
+            for ((index, segment) in segments.withIndex()) {
+                op.ensureActive()
+                if (cancelRequested) throw CancellationException("Génération arrêtée.")
+                val label = "Segment ${index + 1}/${WanSequence.SEGMENTS}"
+                val span = 0.94f / WanSequence.SEGMENTS
+                onUpdate(EngineUpdate(index * span, label))
+                if (segment.isFile && segment.length() >= 1024L) continue
+                if (segment.exists()) check(segment.delete()) { "Impossible de nettoyer le segment incomplet." }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val thermal = context.getSystemService(PowerManager::class.java)?.currentThermalStatus
+                    check(thermal == null || thermal < PowerManager.THERMAL_STATUS_SEVERE) {
+                        "Le téléphone est trop chaud. Les segments terminés seront réutilisés au prochain essai avec les mêmes réglages."
+                    }
+                }
+                val firstFrame = if (index == 0) reference else bridge.also {
+                    WanSequence.saveLastFrame(segments[index - 1], it)
+                }
+                val pending = File(work, "segment-$index.part.webm")
+                pending.delete()
+                try {
+                    // Each segment starts from the last generated image. Keep the same shot and motion prompt.
+                    renderNativeVideo(
+                        options.copy(
+                            output = pending,
+                            initImage = firstFrame,
+                            frames = if (index == segments.lastIndex) WanSequence.FINAL_SEGMENT_FRAMES else WanSequence.SEGMENT_FRAMES,
+                            seed = settings.seed xor index.toLong()
+                        ),
+                        "$videoId-$index"
+                    ) { update ->
+                        onUpdate(update.copy(progress = (index + (update.progress ?: 0f)) * span, stage = label))
+                    }
+                    check(!segment.exists() && pending.renameTo(segment)) { "Impossible de garder le segment terminé." }
+                } finally {
+                    pending.delete()
+                }
+            }
+            onUpdate(EngineUpdate(0.96f, "Assemblage des segments"))
+            WanSequence.join(segments, options.output) {
+                op.ensureActive()
+                if (cancelRequested) throw CancellationException("Assemblage arrêté.")
+            }
+            work.deleteRecursively()
+        } finally {
+            bridge.delete()
+        }
+    }
+
+""" + video_source[insertion:])
+
+edit(g, "        minSdk 28", "        minSdk 28\n        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'")
+edit(g, "    testImplementation 'junit:junit:4.13.2'",
+     """    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'""")
+sequence_test = app / "src/androidTest/java/com/tiggy/qwenimage/engine/WanSequenceAndroidTest.kt"
+sequence_test.parent.mkdir(parents=True, exist_ok=True)
+shutil.copy2(karma / "native-ui/WanSequenceAndroidTest.kt", sequence_test)

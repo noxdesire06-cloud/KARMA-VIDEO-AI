@@ -1,6 +1,11 @@
 name: WAN offline smoke
 on:
   workflow_dispatch:
+    inputs:
+      quality_profiles:
+        description: Benchmark full-quality 17 and 33 frame profiles
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -66,9 +71,33 @@ jobs:
           path: wan-models
           key: ${{ steps.weights.outputs.cache-primary-key }}
       - name: Measure the 17-frame Standard profile
+        if: inputs.quality_profiles
         run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/standard standard
       - name: Measure the 33-frame Detailed profile
+        if: inputs.quality_profiles
         run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/detail detail
+      - name: Generate three real WAN segments from their preceding frames
+        if: ${{ !inputs.quality_profiles }}
+        run: |
+          set -euo pipefail
+          for segment in 0 1 2; do
+            mode=segment
+            [[ "$segment" != 2 ]] || mode=segment-end
+            WAN_SEED=$((42 ^ segment)) bash scripts/test_wan_offline.sh render \
+              wan-build/bin/sd-cli wan-models "wan-result/segment-$segment" "$mode"
+            if [[ "$segment" != 2 ]]; then
+              ffmpeg -v error -y -i "wan-result/segment-$segment/result.webm" \
+                -vf 'select=eq(n\,28)' -frames:v 1 -threads 1 "wan-result/bridge-$segment.png"
+              export WAN_REFERENCE_FILE="$PWD/wan-result/bridge-$segment.png"
+            fi
+          done
+          ffmpeg -v error -y \
+            -i wan-result/segment-0/result.webm -i wan-result/segment-1/result.webm -i wan-result/segment-2/result.webm \
+            -filter_complex '[0:v]trim=end_frame=29,setpts=N/(16*TB)[a];[1:v]trim=start_frame=1:end_frame=29,setpts=N/(16*TB)[b];[2:v]trim=start_frame=1:end_frame=24,setpts=N/(16*TB)[c];[a][b][c]concat=n=3:v=1:a=0' \
+            -c:v libx264 -pix_fmt yuv420p -r 16 -frames:v 80 wan-result/real-wan-sequence.mp4
+          ffprobe -v error -count_frames -show_entries stream=nb_read_frames:format=duration -of json wan-result/real-wan-sequence.mp4 \
+            | tee wan-result/sequence.json
+          jq -e '.streams[0].nb_read_frames == "80" and (.format.duration | tonumber) == 5' wan-result/sequence.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
