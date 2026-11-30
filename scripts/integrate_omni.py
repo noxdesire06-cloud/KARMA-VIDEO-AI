@@ -53,3 +53,9 @@ for old, new in [
     edit(v, old, new)
 vm = app / "src/main/java/com/tiggy/qwenimage/QwenViewModel.kt"
 edit(vm, ".getOrDefault(AppDomain.Conversation),", ".getOrDefault(AppDomain.VideoStudio),")
+
+# Preserve native failure details instead of hiding them behind a generic diagnosis.
+e = app / "src/main/java/com/tiggy/qwenimage/engine/VideoEngine.kt"
+edit(e, 'throw IOException(MemoryGuardrails.diagnoseNativeFailure(exitCode, detail, context))', '''throw IOException("Échec du moteur vidéo (code $exitCode).\\nMode : ${if (settings.useOpenCl) "OpenCL" else "CPU"}\\n" +
+                    MemoryGuardrails.diagnoseNativeFailure(exitCode, detail, context) +
+                    "\\nJournal natif :\\n" + detail.takeLast(3500))''')
