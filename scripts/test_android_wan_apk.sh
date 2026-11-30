@@ -63,7 +63,15 @@ mapfile -t apks < <(find apk -name '*.apk')
 adb install "${apks[0]}"
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 adb shell run-as "$package" mkdir -p files/omni_video
-adb exec-in run-as "$package" tee files/omni_video/wan-test.webm < fixture/result.webm >/dev/null
+adb push fixture/result.webm /data/local/tmp/karma-wan-fixture.webm
+adb shell "cat /data/local/tmp/karma-wan-fixture.webm | run-as $package sh -c 'cat > files/omni_video/wan-test.webm'"
+adb shell rm /data/local/tmp/karma-wan-fixture.webm
+sha256sum fixture/result.webm > "$out/fixture-host.sha256"
+adb shell run-as "$package" sha256sum files/omni_video/wan-test.webm | tr -d '\r' > "$out/fixture-device.sha256"
+if [[ $(cut -d ' ' -f1 "$out/fixture-host.sha256") != $(cut -d ' ' -f1 "$out/fixture-device.sha256") ]]; then
+    echo "The Android input differs from the generated WAN fixture" >&2
+    exit 1
+fi
 adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 [[ $(adb shell settings get global airplane_mode_on | tr -d '\r') == 1 ]]
