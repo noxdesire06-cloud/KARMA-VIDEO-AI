@@ -37,8 +37,9 @@
             <option>Clip musical</option>
           </select>
           <label class="picker" for="media">Importer une photo, une vidéo ou de la musique<input id="media" type="file" multiple accept="image/*,video/*,audio/*"></label>
-          <label for="prompt">Description</label>
+          <label for="prompt">Que veux-tu créer ?</label>
           <textarea id="prompt" placeholder="Ex. Le personnage se lève et rejoint la piste de danse. Garde son visage et sa tenue."></textarea>
+          <button type="button" id="imagine-idea">Imaginer une idée</button>
           <details>
             <summary>Réglages avancés</summary>
             <div class="fields">
@@ -48,7 +49,9 @@
             </div>
             <label for="identity">Repères du personnage<textarea id="identity" rows="2" placeholder="Visage, tenue, coiffure et éléments à conserver"></textarea></label>
           </details>
-          <button class="primary" id="plan">Préparer la création</button>
+          <button class="primary" id="plan">Préparer ma création</button>
+          <button type="button" id="copy-idea">Copier mon prompt</button>
+          <button type="button" id="share-idea">Transférer mon prompt</button>
           <p id="status" role="status" class="quiet"></p>
           <div id="flow-fallback" hidden>
             <button type="button" id="flow-copy">Copier ma description</button>
@@ -105,5 +108,6 @@
       <p><a href="./FORGE-NOTICE.txt">Crédit et licence de Forge Engine</a></p>
     </section></div>
   </main>
+<script type="module" src="./creative-assistant.mjs"></script>
 </body>
 </html>
