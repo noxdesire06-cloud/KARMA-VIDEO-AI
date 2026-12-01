@@ -58,6 +58,7 @@ const agnesStorageKey = project => 'karma-agnes-job:' + project;
 
 function renderAgnesButton() {
   const videoMode = $('mode').value === 'Photo vers vidéo';
+  $('flow-fallback').hidden = !videoMode;
   let pending = false;
   try { pending = !!localStorage.getItem(agnesStorageKey(id)); } catch { /* Local planning remains available. */ }
   const online = videoMode && (agnesEnabled || pending);
@@ -133,8 +134,8 @@ async function runAgnes(project, key) {
       if (![400, 413, 429, 503].includes(error.status)) throw error;
       localStorage.removeItem(key);
       return report(error.status === 429
-        ? 'Limite Agnès atteinte. Attends au moins une minute avant de réessayer.'
-        : error.message);
+        ? 'Limite Agnès atteinte. Tu peux utiliser Google Flow.'
+        : error.status === 503 ? 'La file vidéo Agnès est pleine. Tu peux utiliser Google Flow.' : error.message);
     }
     if (typeof accepted.receipt !== 'string' || !accepted.receipt) throw new Error('Reçu manquant. Vérifie les tâches dans Agnès.');
     task = { receipt: accepted.receipt, filename: 'KARMA-Agnès-' + Date.now() + '.mp4' };
@@ -534,14 +535,22 @@ $('montage-export').onclick = async () => {
   }
 };
 $('montage-cancel').onclick = () => montageJob?.abort();
+$('flow-copy').onclick = () => {
+  const description = $('prompt').value.trim();
+  if (!description) return status('Écris une description.');
+  return copyDescription(description);
+};
 $('copy').onclick = async () => {
+  await copyDescription(prepared);
+};
+async function copyDescription(description) {
   try {
-    await navigator.clipboard.writeText(prepared);
+    await navigator.clipboard.writeText(description);
     status('Description copiée.');
   } catch {
     status('Sélectionne le texte pour le copier manuellement.');
   }
-};
+}
 $('export').onclick = () => {
   const project = draft();
   project.assets = assets.map(({ name, type, size }) => ({ name, type, size }));
