@@ -10,4 +10,11 @@ The primary photo-to-video route uses the LTX public Gradio Space at `lightricks
 
 MobileI2V was reviewed as a local candidate. Its [publisher describes the public checkpoint as suboptimal](https://github.com/hustvl/MobileI2V/issues/1). MobileI2V Console's suggested ONNX URLs are not a validated model pack and its runtime does not pass the encoded prompt to denoising. Its code was not incorporated. The previous WAN implementation and projects are preserved. WAN is not selected by the primary photo workflow.
 
-The LTX APK uses `ai.karma.video.ltx` so it installs alongside the original `ai.karma.video` package even when the older builds used different signers. Each app retains its private projects and media.
+KARMA Studio v2.0.24.1 uses `ai.karma.video.ltx.studio`. It can be installed alongside the previous LTX package `ai.karma.video.ltx` and the original `ai.karma.video`. Each app retains its private projects and media. The Studio APK was built with a temporary test signer. Future in-place updates require a stable signing setup and the existing signing identity for already-installed copies.
+
+The Studio preview derives four poses from the generated video. It rejects previews with too little visual change and removes the entire audio track from new LTX clips before approval. The motion check measures visual variation. It cannot confirm that any particular gesture was followed.
+
+The [Android regression run](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/46713216690) verified side-by-side installation, consent cancellation, review and gallery export, preservation of every frame during audio removal and rejection of an earlier nearly static LTX clip. These checks ran on an Android 15 emulator.
+
+
+A [live check of the same Studio APK](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/46716489483) completed the storyboard in 27 seconds on the emulator, accepted a visible arm lift, and saved an H.264 MP4 with 73 frames and one video track in the Android gallery. The test originally failed on an exact average frame-rate assertion. The corrected nominal-rate and duration checks pass against the captured gallery file.

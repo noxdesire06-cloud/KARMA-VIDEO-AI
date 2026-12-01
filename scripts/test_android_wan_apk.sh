@@ -245,7 +245,7 @@ if ! tap_text 'karma-cooper.jpg' check; then
 fi
 tap_text 'karma-cooper.jpg'
 tap_text 'Décris le mouvement' scroll
-adb shell input text 'The%sastronaut%slifts%shis%sright%sarm%sclear%sabove%shis%shead%sin%sone%sbroad%swave.%sHis%selbow%sbends%sand%shis%shand%sswings%sside%sto%sside.%sShow%sthe%sentire%sbody.'
+adb shell input text 'The%sastronaut%sraises%shis%sright%sarm%sabove%shis%shead.'
 adb shell input keyevent BACK
 tap_text 'Générer l’aperçu'
 tap_text 'Envoyer la photo à LTX' check
@@ -277,8 +277,10 @@ adb pull "/sdcard/Movies/KARMA/KARMA-ltx-$id.mp4" "$out/ltx-android-live.mp4"
 adb exec-out run-as "$package" cat "files/omni_video/ltx-$id.mp4" > "$out/ltx-project.mp4"
 cmp "$out/ltx-android-live.mp4" "$out/ltx-project.mp4"
 ffprobe -v error -count_frames \
-    -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames -of json "$out/ltx-android-live.mp4" |
+    -show_entries stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames:format=duration \
+    -of json "$out/ltx-android-live.mp4" |
     tee "$out/ltx-android-live.json" |
     jq -e '(.streams | length) == 1 and (.streams[0] | .codec_type=="video" and
         .codec_name=="h264" and .width==512 and .height==768 and
-        .avg_frame_rate=="24/1" and .nb_read_frames=="73")'
+        .r_frame_rate=="24/1" and .nb_read_frames=="73") and
+        (.format.duration | tonumber | . >= 2.98 and . <= 3.08)'
