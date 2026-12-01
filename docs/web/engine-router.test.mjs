@@ -1,0 +1,13 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {selectEngine} from './engine-router.mjs';
+const local={id:'mnn',local:true,available:true,zeroCostVerified:true,capabilities:['image'],requiredRamMB:3000,quality:8,latencyMs:20000};
+const remote={...local,id:'remote',local:false,quotaRemaining:2,latencyMs:3000};
+const device={online:true,thermalSafe:true,freeRamMB:5000};
+const req={task:'image',remoteConsent:true,minQuality:7};
+test('fastest eligible wins',()=>assert.equal(selectEngine([local,remote],req,device).id,'remote'));
+test('unknown price rejected',()=>assert.equal(selectEngine([local,{...remote,zeroCostVerified:false}],req,device).id,'mnn'));
+test('offline uses local',()=>assert.equal(selectEngine([local,remote],req,{...device,online:false}).id,'mnn'));
+test('no consent or exhausted quota',()=>{assert.equal(selectEngine([local,remote],{...req,remoteConsent:false},device).id,'mnn');assert.equal(selectEngine([local,{...remote,quotaRemaining:0}],req,device).id,'mnn')});
+test('unsafe local and no internet fails closed',()=>assert.equal(selectEngine([local,remote],req,{...device,online:false,thermalSafe:false}),null));
+test('equal latency prefers local',()=>assert.equal(selectEngine([local,{...remote,latencyMs:local.latencyMs}],req,device).id,'mnn'));
