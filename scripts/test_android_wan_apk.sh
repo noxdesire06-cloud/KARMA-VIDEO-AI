@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-package=ai.karma.video.ltx
+package=ai.karma.video.ltx.studio
 activity="$package/com.tiggy.qwenimage.MainActivity"
 out=android-test-result
 mkdir -p "$out"
@@ -61,13 +61,13 @@ adb shell getprop ro.product.cpu.abilist | tee "$out/abi.txt" | grep arm64-v8a
 (cd apk && sha256sum -c APK-SHA256.txt)
 mapfile -t apks < <(find apk -name '*.apk')
 [[ ${#apks[@]} == 1 ]]
-adb install legacy-apk/KARMA-VIDEO-AI-v2.0.20.1.apk
-adb shell run-as ai.karma.video mkdir -p files
-adb shell "run-as ai.karma.video sh -c 'echo legacy-project > files/keep.marker'"
+adb install legacy-apk/KARMA-VIDEO-AI-v2.0.22.1.apk
+adb shell run-as ai.karma.video.ltx mkdir -p files
+adb shell "run-as ai.karma.video.ltx sh -c 'echo legacy-project > files/keep.marker'"
 adb install "${apks[0]}"
-adb shell pm path ai.karma.video
+adb shell pm path ai.karma.video.ltx
 adb shell pm path "$package"
-adb shell run-as ai.karma.video cat files/keep.marker | grep -q '^legacy-project'
+adb shell run-as ai.karma.video.ltx cat files/keep.marker | grep -q '^legacy-project'
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 adb shell run-as "$package" mkdir -p files/omni_video
 adb push fixture/result.webm /data/local/tmp/karma-wan-fixture.webm
@@ -102,7 +102,14 @@ if ! grep -q 'karma-photo.png' "$out/screen.xml" && grep -q 'text="Download"' "$
 fi
 tap_text 'karma-photo.png'
 tap_text 'Changer la photo' check
-tap_text 'Créer l’aperçu LTX' check
+tap_text 'Générer l’aperçu' check
+tap_text 'Ex. Il se lève'
+adb shell input text 'Tourne%sla%stete'
+adb shell input keyevent BACK
+tap_text 'Générer l’aperçu'
+tap_text 'Envoyer la photo à LTX' check
+tap_text 'Annuler'
+tap_text 'Changer la photo' check
 adb exec-out screencap -p > "$out/photo.png"
 tap_text 'Mes créations'
 tap_text 'Tes vidéos' check
@@ -182,21 +189,36 @@ adb shell run-as "$package" mkdir -p "$ltx_project"
 for index in 0 1 2 3; do
     adb shell "run-as $package sh -c 'cat > $ltx_project/pose-$index.png'" < "$out/pose-$index.png"
 done
-adb shell "run-as $package sh -c 'cat > $ltx_project/ltx-draft.mp4'" < "$out/wan-android.mp4"
+adb shell "run-as $package sh -c 'cat > $ltx_project/ltx-draft.mp4'" < ltx-fixture/ltx-android-live.mp4
 jq -n --arg ref "file://$home_dir/$ltx_project/pose-0.png" \
     '{reference:$ref,prompt:"Projet LTX de contrôle",ltx:true,poses:["pose-0.png","pose-1.png","pose-2.png","pose-3.png"]}' |
     adb shell "run-as $package sh -c 'cat > $ltx_project/board.json'"
 tap_text 'Mes projets'
 tap_text 'Projet LTX de contrôle' check
 tap_text 'Ouvrir'
-tap_text 'Valider et garder la vidéo'
-tap_text 'Voir la création'
+tap_text 'Planche d’animation' check
+tap_text 'Modifier la photo ou le mouvement' scroll
+tap_text 'Changer la photo' check
+tap_text 'Revenir à la planche'
+tap_text 'Planche d’animation' check
+adb exec-out screencap -p > "$out/review.png"
+tap_text 'Valider la vidéo'
 tap_text 'Projet LTX de contrôle' check
+tap_text 'Enregistrer dans la galerie'
+tap_text 'MP4 enregistré dans Films / KARMA' check
+tap_text 'OK'
+adb pull /sdcard/Movies/KARMA/KARMA-ltx-test-ltx-project.mp4 "$out/ltx-gallery.mp4"
+cmp ltx-fixture/ltx-android-live.mp4 "$out/ltx-gallery.mp4"
+adb exec-out screencap -p > "$out/video.png"
+tap_text 'Créer une autre vidéo'
+tap_text 'Choisir une photo' check
 adb shell run-as "$package" test -s files/omni_video/ltx-test-ltx-project.mp4
 if adb shell run-as "$package" test -f "$ltx_project/ltx-draft.mp4"; then
     echo "The approved LTX draft was not moved into the gallery" >&2
     exit 1
 fi
+
+[[ ${KARMA_TEST_LIVE_LTX:-false} == true ]] || exit 0
 
 # One live request from the APK with a public-domain NASA photo. No account or payment credentials.
 adb shell cmd connectivity airplane-mode disable
@@ -224,7 +246,7 @@ tap_text 'karma-cooper.jpg'
 tap_text 'Ex. Il se lève' scroll
 adb shell input text 'Full-length%sstatic%scamera%sshot.%sThe%sastronaut%stakes%sa%sstep%sforward%sand%swaves%swith%shis%sright%shand.%sHis%sface,%ssilver%sspacesuit%sand%syellow%sbackground%sstay%sthe%ssame.'
 adb shell input keyevent BACK
-tap_text 'Créer l’aperçu LTX'
+tap_text 'Générer l’aperçu'
 tap_text 'Envoyer la photo à LTX' check
 tap_text 'Envoyer et générer'
 started=$(date +%s)
@@ -237,8 +259,8 @@ done
 [[ -n "$draft" ]]
 adb shell run-as "$package" test -f "${draft%/*}/board.json"
 echo "android_live_ready_seconds=$(( $(date +%s) - started ))" | tee "$out/ltx-live-timing.txt"
-tap_text 'Valider et garder la vidéo'
-tap_text 'Voir la création'
+tap_text 'Valider la vidéo'
+tap_text 'Enregistrer dans la galerie' check
 id=${draft%/*}
 id=${id##*/}
 adb exec-out run-as "$package" cat "files/omni_video/ltx-$id.mp4" > "$out/ltx-android-live.mp4"

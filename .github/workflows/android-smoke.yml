@@ -71,10 +71,16 @@ jobs:
           path: sequence-test
       - uses: actions/download-artifact@v4
         with:
-          name: KARMA-NATIVE-v2.0.20.1
+          name: KARMA-NATIVE-v2.0.22.1
           github-token: ${{ github.token }}
-          run-id: 46648713491
+          run-id: 46662986383
           path: legacy-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-offline-smoke-21.1
+          github-token: ${{ github.token }}
+          run-id: 46662986398
+          path: ltx-fixture
       - name: Install offline export verifier
         run: |
           if ! command -v ffprobe; then
@@ -96,7 +102,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 4
           disable-animations: true
           script: |
-            bash scripts/test_android_wan_apk.sh
+            KARMA_TEST_LIVE_LTX=${{ inputs.live_ltx || false }} bash scripts/test_android_wan_apk.sh
             set -- sequence-test/*.apk; if [ -f "$1" ]; then bash scripts/test_android_wan_sequence.sh "$@"; fi
       - uses: actions/upload-artifact@v4
         if: always()

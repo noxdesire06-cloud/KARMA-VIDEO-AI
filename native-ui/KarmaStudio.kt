@@ -27,12 +27,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -84,13 +88,23 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
             it.prompt == state.videoSettings.prompt && it.endReference == endPhoto
     }
     var consent by remember { mutableStateOf(false) }
+    var editingBoard by rememberSaveable { mutableStateOf(false) }
+    var approvingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val task = state.videoTask
+    val boardVideo = board?.takeIf { it.isLtx }?.let { project ->
+        state.videoGallery.firstOrNull { it.id == "ltx-${project.directory.name}" }
+    }
+    val pendingClip = board?.pendingLtxClip
+    val showingReview = tab == StudioTab.Create && board != null && !editingBoard
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
-    var pendingLegacySave by remember { mutableStateOf<File?>(null) }
+    var pendingLegacySave by rememberSaveable { mutableStateOf<String?>(null) }
     val legacySave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { uri ->
-        val file = pendingLegacySave
+        val file = pendingLegacySave?.let(::File)
         pendingLegacySave = null
         if (uri != null && file != null) scope.launch {
             exporting = true
@@ -106,13 +120,60 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
             }
         }
     }
+    val exportVideo: (VideoItem) -> Unit = { video ->
+        if (!exporting) {
+            exporting = true
+            scope.launch {
+                try {
+                    val file = context.prepareMp4(video)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        withContext(Dispatchers.IO) { context.saveVideoToGallery(file, video.id) }
+                        message = "MP4 enregistré dans Films / KARMA."
+                    } else {
+                        pendingLegacySave = file.absolutePath
+                        legacySave.launch("KARMA-${video.id}.mp4")
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    message = error.localizedMessage ?: "Impossible d’exporter ce clip."
+                } finally {
+                    exporting = false
+                }
+            }
+        }
+    }
+    val openVideo: (String) -> Unit = { videoId ->
+        selectedId = videoId
+        tab = StudioTab.Results
+    }
+    val startNew: () -> Unit = {
+        endPhoto = null
+        editingBoard = false
+        selectedId = null
+        viewModel.setVideoInputImage(null)
+        viewModel.setVideoPrompt("")
+        tab = StudioTab.Create
+    }
+    LaunchedEffect(approvingId, task.running, task.resultPath, task.error, boardVideo) {
+        val id = approvingId
+        if (id != null && !task.running) {
+            if (boardVideo != null && boardVideo.id == id && task.resultPath == boardVideo.videoPath) {
+                if (tab == StudioTab.Create) openVideo(id)
+                approvingId = null
+            } else if (task.error != null) {
+                approvingId = null
+            }
+        }
+    }
     LaunchedEffect(tab, savedBoard) {
         if (tab == StudioTab.Projects) viewModel.refreshKarmaProjects()
     }
-    BackHandler(enabled = showAdvanced || tab != StudioTab.Create || selectedId != null) {
+    BackHandler(enabled = showAdvanced || tab != StudioTab.Create || editingBoard) {
         when {
             showAdvanced -> showAdvanced = false
             selectedId != null -> selectedId = null
+            tab == StudioTab.Create && editingBoard -> editingBoard = false
             tab == StudioTab.Models -> tab = StudioTab.Settings
             else -> tab = StudioTab.Create
         }
@@ -131,22 +192,52 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
         }
     }
 
+    val selected = state.videoGallery.firstOrNull { it.id == selectedId }
     MaterialTheme(colorScheme = StudioColors) {
         Scaffold(
             containerColor = StudioColors.background,
             bottomBar = {
                 Column {
-                    if (tab == StudioTab.Create) {
+                    if ((tab == StudioTab.Create && state.videoSettings.inputImageUri != null) ||
+                        (tab == StudioTab.Results && selected != null) || (tab == StudioTab.Create && task.running)
+                    ) {
                         Surface(color = StudioColors.background, modifier = Modifier.fillMaxWidth()) {
-                            Column(
+                            Box(
                                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                contentAlignment = Alignment.Center
                             ) {
                                 Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
-                                    CreateControls(state, viewModel, board,
-                                        onRequest = { consent = true },
-                                        onResults = { tab = StudioTab.Results }
-                                    )
+                                    if (tab == StudioTab.Results && selected != null) {
+                                        Button(
+                                            onClick = { exportVideo(selected) }, enabled = !exporting,
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                                        ) { Text(if (exporting) "Enregistrement…" else "Enregistrer dans la galerie") }
+                                    } else if (editingBoard && board != null && !task.running) {
+                                        Button(
+                                            onClick = {
+                                                focus.clearFocus()
+                                                keyboard?.hide()
+                                                editingBoard = false
+                                            },
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                                        ) { Text("Revenir à la planche") }
+                                    } else {
+                                        CreateControls(
+                                            state, viewModel,
+                                            pending = showingReview && pendingClip != null,
+                                            saved = boardVideo.takeIf { showingReview },
+                                            onRequest = {
+                                                focus.clearFocus()
+                                                keyboard?.hide()
+                                                consent = true
+                                            },
+                                            onKeep = {
+                                                approvingId = board?.let { "ltx-${it.directory.name}" }
+                                                viewModel.keepKarmaLtxBoard()
+                                            },
+                                            onResults = openVideo
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -170,12 +261,11 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                 }
             }
         ) { insets ->
-            val selected = state.videoGallery.firstOrNull { it.id == selectedId }
             Column(
                 Modifier.fillMaxSize().padding(insets).imePadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                key(tab, selected?.id) {
+                key(tab, selected?.id, showingReview, board?.directory?.name.takeIf { showingReview }) {
                     Column(
                         Modifier.widthIn(max = 640.dp).fillMaxWidth().weight(1f)
                             .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -185,48 +275,29 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         StudioTitle(tab)
                         when (tab) {
                             StudioTab.Create -> CreatePage(
-                                state, viewModel, board, { endPhoto = null },
-                                onImages = {
-                                    viewModel.setDomain(AppDomain.ImageStudio)
-                                    showAdvanced = true
-                                },
-                                onResults = { tab = StudioTab.Results }, onMessage = { message = it }
+                                state, viewModel, board.takeIf { showingReview },
+                                onPhotoChanged = { endPhoto = null },
+                                onEdit = { editingBoard = true },
+                                onMessage = { message = it }
                             )
                             StudioTab.Projects -> ProjectList(projects, state.activeTask == null) { project ->
                                 viewModel.openKarmaProject(project)
                                 endPhoto = project.endReference
+                                editingBoard = false
                                 tab = StudioTab.Create
                             }
                             StudioTab.Results -> ResultsPage(
                                 state, selected, exporting, onSelect = { selectedId = it },
-                                onCreate = { tab = StudioTab.Create },
-                                onExport = { video ->
-                                    if (!exporting) {
-                                        exporting = true
-                                        scope.launch {
-                                            try {
-                                                val file = context.prepareMp4(video)
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                                    withContext(Dispatchers.IO) { context.saveVideoToGallery(file, video.id) }
-                                                    message = "MP4 enregistré dans Films / KARMA."
-                                                } else {
-                                                    pendingLegacySave = file
-                                                    legacySave.launch("KARMA-${video.id}.mp4")
-                                                }
-                                            } catch (cancelled: CancellationException) {
-                                                throw cancelled
-                                            } catch (error: Exception) {
-                                                message = error.localizedMessage ?: "Impossible d’exporter ce clip."
-                                            } finally {
-                                                exporting = false
-                                            }
-                                        }
-                                    }
-                                }
+                                onCreate = startNew, onExport = exportVideo
                             )
                             StudioTab.Models -> ModelsPageKarma(state, viewModel) { showAdvanced = true }
                             StudioTab.Settings -> SettingsPageKarma(
-                                onModels = { tab = StudioTab.Models }, onAdvanced = { showAdvanced = true }
+                                onModels = { tab = StudioTab.Models },
+                                onImages = {
+                                    viewModel.setDomain(AppDomain.ImageStudio)
+                                    showAdvanced = true
+                                },
+                                onAdvanced = { showAdvanced = true }
                             )
                         }
                         Spacer(Modifier.height(12.dp))
@@ -238,9 +309,9 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
             AlertDialog(
                 onDismissRequest = { consent = false },
                 title = { Text("Envoyer la photo à LTX ?") },
-                text = { Text("Ta photo et ta description seront envoyées au Space LTX de Hugging Face pour ce rendu. Utilise une photo que tu peux transmettre. Quota gratuit et file d’attente.") },
+                text = { Text("Ta photo et ta description seront envoyées à LTX sur Hugging Face. L’aperçu utilise le quota gratuit.") },
                 confirmButton = {
-                    TextButton(onClick = { consent = false; viewModel.prepareKarmaLtxBoard() }) { Text("Envoyer et générer") }
+                    TextButton(onClick = { consent = false; editingBoard = false; viewModel.prepareKarmaLtxBoard() }) { Text("Envoyer et générer") }
                 },
                 dismissButton = { TextButton(onClick = { consent = false }) { Text("Annuler") } }
             )
@@ -297,13 +368,13 @@ private fun CreatePage(
     viewModel: QwenViewModel,
     board: WanBoard?,
     onPhotoChanged: () -> Unit,
-    onImages: () -> Unit,
-    onResults: () -> Unit,
+    onEdit: () -> Unit,
     onMessage: (String) -> Unit
 ) {
     val settings = state.videoSettings
     val task = state.videoTask
-    val allowEdit = !task.running
+    val allowEdit = state.activeTask == null
+    val focus = LocalFocusManager.current
     var selectedPose by rememberSaveable { mutableIntStateOf(-1) }
     val posePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.replaceKarmaPose(selectedPose, uri)
@@ -315,19 +386,20 @@ private fun CreatePage(
             viewModel.setVideoInputImage(uri)
         }
     }
-    if (board != null) {
-        Panel {
-            Text("Planche d’animation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            board.pendingLtxClip?.let { clip ->
-                StudioPlayer(clip.absolutePath, Modifier.fillMaxWidth().height(220.dp))
-            }
+    val choosePhoto = { photoPicker.launch(arrayOf("image/*")) }
+    val photo = settings.inputImageUri
+    when {
+        board != null -> Panel {
+            Text("Planche d’animation", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             board.poses.chunked(2).forEachIndexed { row, poses ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     poses.forEachIndexed { column, file ->
                         val index = row * 2 + column
                         Column(Modifier.weight(1f)) {
-                            StudioImage(Uri.fromFile(file), "Pose ${index + 1}",
-                                Modifier.fillMaxWidth().height(120.dp), ContentScale.Fit)
+                            StudioImage(
+                                Uri.fromFile(file), "Pose ${index + 1}",
+                                Modifier.fillMaxWidth().height(104.dp), ContentScale.Fit
+                            )
                             if (!board.isLtx) {
                                 TextButton(
                                     onClick = { selectedPose = index; posePicker.launch(arrayOf("image/*")) },
@@ -338,99 +410,88 @@ private fun CreatePage(
                     }
                 }
             }
+            board.pendingLtxClip?.let { clip ->
+                StudioPlayer(clip.absolutePath, Modifier.fillMaxWidth().height(188.dp))
+            }
+            TextButton(onClick = onEdit, enabled = allowEdit) { Text("Modifier la photo ou le mouvement") }
         }
-    }
-    Panel {
-        Text("Photo de départ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        val photo = settings.inputImageUri
-        if (photo == null) {
-            Surface(
-                onClick = { photoPicker.launch(arrayOf("image/*")) },
-                enabled = allowEdit, shape = RoundedCornerShape(18.dp)
+        photo == null -> Panel {
+            Text("Photo de départ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Button(
+                onClick = choosePhoto, enabled = allowEdit,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
             ) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .background(Brush.linearGradient(listOf(Color(0xFF30264B), Color(0xFF21363A))))
-                        .padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = StudioColors.primary)
-                    Column {
-                        Text("Choisir une photo", fontWeight = FontWeight.SemiBold)
-                        Text("Depuis la galerie ou les fichiers", style = MaterialTheme.typography.bodySmall,
-                            color = StudioColors.onSurfaceVariant)
+                Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null)
+                Spacer(Modifier.width(10.dp))
+                Text("Choisir une photo")
+            }
+        }
+        else -> {
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioImage(photo, "Photo de départ", Modifier.size(width = 62.dp, height = 72.dp), ContentScale.Crop)
+                    Column(Modifier.weight(1f)) {
+                        Text("Photo de départ", style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = choosePhoto, enabled = allowEdit) { Text("Changer la photo") }
+                    }
+                    IconButton(onClick = { onPhotoChanged(); viewModel.setVideoInputImage(null) }, enabled = allowEdit) {
+                        Icon(Icons.Outlined.Close, "Retirer la photo")
                     }
                 }
             }
-        } else {
-            StudioImage(photo, "Photo de départ", Modifier.fillMaxWidth().height(180.dp), ContentScale.Fit)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { photoPicker.launch(arrayOf("image/*")) }, enabled = allowEdit) {
-                    Text("Changer la photo")
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { onPhotoChanged(); viewModel.setVideoInputImage(null) }, enabled = allowEdit) {
-                    Icon(Icons.Outlined.Close, "Retirer la photo")
-                }
+            Panel {
+                OutlinedTextField(
+                    value = settings.prompt, onValueChange = viewModel::setVideoPrompt, enabled = allowEdit,
+                    modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4,
+                    label = { Text("Décris le mouvement") },
+                    placeholder = { Text("Ex. Il se lève et commence à danser.") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                    shape = RoundedCornerShape(16.dp)
+                )
             }
         }
     }
-    Panel {
-        Text("Quel mouvement ?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        OutlinedTextField(
-            value = settings.prompt, onValueChange = viewModel::setVideoPrompt, enabled = allowEdit,
-            modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4,
-            placeholder = { Text("Ex. Il se lève, avance sur la piste et commence à danser.") },
-            shape = RoundedCornerShape(16.dp)
-        )
-    }
     if (!task.running && task.error != null) {
-        Text("La génération a échoué.", color = StudioColors.error)
-        TextButton(onClick = { onMessage(task.error) }) { Text("Détail de l’erreur") }
+        Text("Action interrompue.", color = StudioColors.error)
+        TextButton(onClick = { onMessage(task.error) }) { Text("Voir l’erreur") }
     }
-    if (!task.running && task.resultPath != null) {
-        OutlinedButton(onResults, modifier = Modifier.fillMaxWidth()) { Text("Voir le résultat") }
-    }
-    OutlinedButton(onImages, enabled = state.activeTask == null) { Text("Créer une image sur le téléphone") }
 }
 
 @Composable
 private fun CreateControls(
     state: QwenUiState,
     viewModel: QwenViewModel,
-    board: WanBoard?,
+    pending: Boolean,
+    saved: VideoItem?,
     onRequest: () -> Unit,
-    onResults: () -> Unit
+    onKeep: () -> Unit,
+    onResults: (String) -> Unit
 ) {
-    val settings = state.videoSettings
     val task = state.videoTask
     if (task.running) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        Text(task.status)
-        if (task.status != "Import de la pose" && task.status != "Enregistrement de la création") {
-            OutlinedButton(viewModel::cancelVideoGeneration, modifier = Modifier.fillMaxWidth()) { Text("Arrêter") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(task.status, modifier = Modifier.weight(1f))
+            if (task.status != "Import de la pose" && task.status != "Enregistrement de la création") {
+                TextButton(viewModel::cancelVideoGeneration) { Text("Arrêter") }
+            }
         }
         return
     }
-
-    val pending = board?.pendingLtxClip
-    val saved = board != null && board.isLtx && pending == null &&
-        state.videoGallery.any { it.id == "ltx-${board.directory.name}" }
     Button(
         onClick = when {
-            pending != null -> viewModel::keepKarmaLtxBoard
-            saved -> onResults
+            pending -> onKeep
+            saved != null -> { { onResults(saved.id) } }
             else -> onRequest
         },
-        enabled = state.activeTask == null && (pending != null || saved ||
-            (settings.inputImageUri != null && settings.prompt.isNotBlank())),
+        enabled = state.activeTask == null && (pending || saved != null || state.videoSettings.prompt.isNotBlank()),
         modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
     ) {
         Text(when {
-            pending != null -> "Valider et garder la vidéo"
-            saved -> "Voir la création"
-            else -> "Créer l’aperçu LTX"
+            pending -> "Valider la vidéo"
+            saved != null -> "Ouvrir la vidéo"
+            else -> "Générer l’aperçu"
         }, fontWeight = FontWeight.Bold)
     }
 }
@@ -462,10 +523,11 @@ private fun ResultsPage(
     if (selected != null) {
         Panel {
             TextButton(onClick = { onSelect(null) }) { Text("Retour aux résultats") }
-            StudioPlayer(selected.videoPath, Modifier.fillMaxWidth().height(330.dp))
+            Text(selected.prompt, style = MaterialTheme.typography.titleMedium)
+            StudioPlayer(selected.videoPath, Modifier.fillMaxWidth().height(280.dp))
             Text(videoDetails(selected), style = MaterialTheme.typography.bodySmall)
-            Button(onClick = { onExport(selected) }, enabled = !exporting, modifier = Modifier.fillMaxWidth()) {
-                Text(if (exporting) "Export en cours…" else "Enregistrer le MP4")
+            TextButton(onClick = onCreate, enabled = !exporting && state.activeTask == null) {
+                Text("Créer une autre vidéo")
             }
         }
     } else if (state.videoGallery.isEmpty()) {
@@ -529,18 +591,38 @@ private fun StudioImage(uri: Uri?, description: String?, modifier: Modifier, sca
 @Composable
 private fun StudioPlayer(path: String, modifier: Modifier) {
     key(path) {
-        AndroidView(
-            modifier = modifier,
-            factory = { context ->
-                VideoView(context).apply {
-                    setMediaController(MediaController(context).also { it.setAnchorView(this) })
-                    setVideoPath(path)
-                    setOnPreparedListener { seekTo(1) }
+        var player by remember { mutableStateOf<VideoView?>(null) }
+        var ready by remember { mutableStateOf(false) }
+        var showPlay by remember { mutableStateOf(true) }
+        Box(modifier, contentAlignment = Alignment.Center) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    VideoView(context).apply {
+                        setMediaController(MediaController(context).also { it.setAnchorView(this) })
+                        setOnPreparedListener {
+                            seekTo(1)
+                            ready = true
+                        }
+                        setOnCompletionListener { showPlay = true }
+                        setVideoPath(path)
+                        player = this
+                    }
+                },
+                onReset = null,
+                onRelease = { it.stopPlayback() }
+            )
+            if (ready && showPlay) {
+                FilledTonalButton(onClick = {
+                    player?.start()
+                    showPlay = false
+                }) {
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Lire la vidéo")
                 }
-            },
-            onReset = null,
-            onRelease = { it.stopPlayback() }
-        )
+            }
+        }
     }
 }
 
@@ -617,12 +699,11 @@ private fun ModelsPageKarma(state: QwenUiState, viewModel: QwenViewModel, onAdva
 }
 
 @Composable
-private fun SettingsPageKarma(onModels: () -> Unit, onAdvanced: () -> Unit) {
+private fun SettingsPageKarma(onModels: () -> Unit, onImages: () -> Unit, onAdvanced: () -> Unit) {
     val context = LocalContext.current
     Panel {
-        Text("Calcul sur le téléphone", style = MaterialTheme.typography.titleMedium)
+        Text("Connexion et fichiers", style = MaterialTheme.typography.titleMedium)
         Text("LTX nécessite une connexion et utilise une file gratuite à quota limité. Les projets et l’export MP4 restent accessibles hors ligne.")
-        Text("Sur Dimensity 9300+, le mode CPU évite les blocages OpenCL du GPU.")
     }
     Panel {
         Text("Autres outils", style = MaterialTheme.typography.titleMedium)
@@ -630,6 +711,7 @@ private fun SettingsPageKarma(onModels: () -> Unit, onAdvanced: () -> Unit) {
             context.startActivity(Intent().setClassName(context, "ai.karma.video.MainActivity")
                 .putExtra("karma_montage", true))
         }) { Text("Assembler des vidéos hors ligne") }
+        OutlinedButton(onImages) { Text("Créer une image sur le téléphone") }
         OutlinedButton(onModels) { Text("Modèles") }
         OutlinedButton(onAdvanced) { Text("Ouvrir les outils avancés") }
     }
