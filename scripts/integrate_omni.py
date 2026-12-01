@@ -25,7 +25,10 @@ shutil.copytree(karma / "docs/web", app / "src/main/assets", dirs_exist_ok=True)
 for name in ("LocalImageEngine.java", "Sd15AutoProvision.java"):
     shutil.copy2(src.parent / name, dst.parent / name)
 shutil.copytree(karma / "recovered/mobilei2v/native/mnnarm64/src", app / "src/main/java", dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.cpp", "*.hpp"))
-shutil.copytree(karma / "app/src/main/jniLibs", app / "src/main/jniLibs", dirs_exist_ok=True)
+# Preserve recovered binaries in the source staging tree. Omni already imports
+# its own MNN runtime through CMake; do not overwrite or duplicate that ABI.
+# The recovered JNI bridge is retained but not packaged until ABI parity is tested.
+shutil.copytree(karma / "app/src/main/jniLibs", omni / "karma-recovered-native", dirs_exist_ok=True)
 g = app / "build.gradle"
 edit(g, "applicationId 'com.tiggy.omnipocket'", "applicationId 'ai.karma.video'")
 edit(g, "versionCode 6", "versionCode (200000 + (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger() * 100 + (System.getenv('GITHUB_RUN_ATTEMPT') ?: '1').toInteger())")
