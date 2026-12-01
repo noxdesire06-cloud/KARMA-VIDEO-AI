@@ -1,0 +1,5 @@
+# Hybrid execution policy
+
+User priority: fastest useful result, zero monetary cost mandatory, then conserve tokens and device energy. Offline remains available. Do not prefer local unconditionally.
+
+Filter candidates by task capability, verified zero-cost entitlement, consent for remote media, available quota, memory and thermal safety. Rank eligible engines by measured end-to-end latency including queue, upload, download, cold start and model load. Use quality gates; among comparable latency and quality choose lower quota and energy cost. Unknown cost means disabled. Unknown performance means benchmark, not fabricated estimates. Use deterministic local agents for simple planning; remote LLM only when useful. Cache by input/model/settings hash. One active inference per device; no duplicate remote submissions after uncertain responses. Respect provider limits and retry-after; no multi-account quota evasion. Local fallback when offline, remote quota exhausted, or local faster. Preserve original media and existing native build. No paid fallback. Do not claim routing implemented until runtime integration and tests pass.
