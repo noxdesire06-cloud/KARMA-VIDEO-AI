@@ -172,11 +172,16 @@ async function relay(request, env, url) {
   if (endpoint === 'videos') {
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     const photo = firstFrame(input.first_frame);
+    const seconds = input.seconds === undefined ? '5' : String(input.seconds);
+    const ratio = input.aspect_ratio ?? '9:16';
+    if (!/^(?:[4-9]|1[0-2])$/.test(seconds) || !['9:16', '16:9', '1:1'].includes(ratio)) {
+      throw new HttpError(400, 'Durée de 4 à 12 secondes et format 9:16, 16:9 ou 1:1 attendus.');
+    }
     if (!prompt || prompt.length > 4000 || !photo) {
       throw new HttpError(400, 'Ajoute une description et une photo JPEG valide.');
     }
     const accepted = await agnes('/v1/videos', credential, {
-      model: MODEL, mode: 'keyframe', seconds: '5', size: '720P', n: 1, prompt, first_frame: photo,
+      model: MODEL, mode: 'keyframe', seconds, size: '720P', aspect_ratio: ratio, n: 1, prompt, first_frame: photo,
     });
     if (typeof accepted.video_id !== 'string' || !jobId.test(accepted.video_id)) {
       throw new HttpError(502, 'Agnès n’a pas communiqué video_id. Vérifie ses tâches avant tout nouvel envoi.');
