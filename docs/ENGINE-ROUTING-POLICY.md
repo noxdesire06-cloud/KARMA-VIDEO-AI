@@ -18,3 +18,5 @@ The [Android regression run](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI
 
 
 A [live check of the same Studio APK](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/46716489483) completed the storyboard in 27 seconds on the emulator, accepted a visible arm lift, and saved an H.264 MP4 with 73 frames and one video track in the Android gallery. The test originally failed on an exact average frame-rate assertion. The corrected nominal-rate and duration checks pass against the captured gallery file.
+
+The [Android 16 (API 36) emulator run](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/46732106233) reused the same v2.0.24.1 APK. It passed side-by-side installation, the offline regression checks and a live LTX generation with gallery export. The four-pose review was ready after 34 seconds. The exported H.264 MP4 had one video track, 73 decoded frames, a nominal rate of 24 FPS and a duration of about three seconds. The run did not use a physical Xiaomi.
