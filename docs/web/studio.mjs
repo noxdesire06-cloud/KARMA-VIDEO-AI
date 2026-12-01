@@ -115,6 +115,10 @@ async function runAgnes(project, key) {
   if (!task) {
     if (!agnesEnabled) return report('La génération Agnès est verrouillée.');
     const description = $('prompt').value.trim();
+    const seconds = $('duration').value;
+    const aspect_ratio = $('ratio').value;
+    if (!/^(?:[4-9]|1[0-2])$/.test(seconds)) return report('Agnès Flash accepte de 4 à 12 secondes.');
+    if (!['9:16', '16:9', '1:1'].includes(aspect_ratio)) return report('Format vidéo non pris en charge.');
     if (!description) return report('Écris une description.');
     const photo = assets.findLast(file => kind(file) === 'img');
     if (!photo) return report('Importe une photo depuis ton téléphone.');
@@ -128,7 +132,7 @@ async function runAgnes(project, key) {
     let accepted;
     try {
       accepted = await agnesRequest('videos', {
-        first_frame, prompt: description + ' Conserve le visage, la coiffure et les vêtements.'
+        first_frame, seconds, aspect_ratio, prompt: description + ' Conserve le visage, la coiffure et les vêtements.'
       });
     } catch (error) {
       if (![400, 413, 429, 503].includes(error.status)) throw error;
