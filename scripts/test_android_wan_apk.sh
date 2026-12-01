@@ -103,7 +103,7 @@ fi
 tap_text 'karma-photo.png'
 tap_text 'Changer la photo' check
 tap_text 'Générer l’aperçu' check
-tap_text 'Ex. Il se lève'
+tap_text 'Décris le mouvement'
 adb shell input text 'Tourne%sla%stete'
 adb shell input keyevent BACK
 tap_text 'Générer l’aperçu'
@@ -244,7 +244,7 @@ if ! tap_text 'karma-cooper.jpg' check; then
     fi
 fi
 tap_text 'karma-cooper.jpg'
-tap_text 'Ex. Il se lève' scroll
+tap_text 'Décris le mouvement' scroll
 adb shell input text 'Full-length%sstatic%scamera%sshot.%sThe%sastronaut%stakes%sa%sstep%sforward%sand%swaves%swith%shis%sright%shand.%sHis%sface,%ssilver%sspacesuit%sand%syellow%sbackground%sstay%sthe%ssame.'
 adb shell input keyevent BACK
 tap_text 'Générer l’aperçu'
