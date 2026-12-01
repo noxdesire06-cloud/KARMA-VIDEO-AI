@@ -76,10 +76,22 @@ jobs:
       - name: Measure the 33-frame Detailed profile
         if: inputs.quality_profiles
         run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/detail detail
-      - name: Generate three real WAN segments from their preceding frames
+      - name: Animate a real portrait with three linked WAN segments
         if: ${{ !inputs.quality_profiles }}
         run: |
           set -euo pipefail
+          mkdir -p wan-result
+          # NASA photograph of Eileen Collins, distributed as public domain by scikit-image.
+          curl --fail --silent --show-error --location --retry 2 \
+            https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/astronaut.png \
+            -o wan-result/source-photo.png
+          echo '88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5  wan-result/source-photo.png' | sha256sum -c
+          ffmpeg -v error -y -i wan-result/source-photo.png \
+            -vf 'scale=256:448:force_original_aspect_ratio=increase,crop=256:448,setsar=1' \
+            -frames:v 1 -threads 1 wan-result/reference-portrait.png
+          export WAN_REFERENCE_FILE="$PWD/wan-result/reference-portrait.png"
+          export WAN_PROMPT='The woman in the orange astronaut suit slowly turns her head toward the right side of the screen and looks to the right. Her shoulders stay still. The camera is locked, with fixed framing and lighting. Keep her face, hair and suit consistent.'
+          printf '%s\n' "$WAN_PROMPT" > wan-result/prompt.txt
           for segment in 0 1 2; do
             mode=segment
             [[ "$segment" != 2 ]] || mode=segment-end

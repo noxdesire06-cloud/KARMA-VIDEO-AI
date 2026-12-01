@@ -62,7 +62,7 @@ sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     --taesd "$models/taew2_2.safetensors" --backend cpu --params-backend disk --vae-tiling \
     -t 4 -W "$width" -H "$height" --video-frames "$frames" --fps 16 --steps "$steps" --seed "${WAN_SEED:-42}" \
     --cfg-scale 1 --sampling-method euler --flow-shift 5 \
-    -i "$output/reference.png" -p 'A colorful scene with distinct moving shapes.' \
+    -i "$output/reference.png" -p "${WAN_PROMPT:-A colorful scene with distinct moving shapes.}" \
     -o "$output/result.webm" 2>&1 | tee "$output/wan.log"
 ffprobe -v error -select_streams v:0 -count_frames \
     -show_entries stream=width,height,nb_read_frames -of json "$output/result.webm" |
