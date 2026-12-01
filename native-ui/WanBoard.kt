@@ -12,9 +12,13 @@ internal data class WanBoard(
     val reference: Uri,
     val endReference: Uri?,
     val prompt: String,
-    val poses: List<File>
+    val poses: List<File>,
+    val isLtx: Boolean = false
 ) {
     val directory: File get() = requireNotNull(poses.first().parentFile)
+
+    val pendingLtxClip: File?
+        get() = File(directory, "ltx-draft.mp4").takeIf { isLtx && it.isFile }
 
     fun save() {
         val record = JSONObject().apply {
@@ -22,6 +26,7 @@ internal data class WanBoard(
             put("endReference", endReference?.toString())
             put("prompt", prompt)
             put("poses", JSONArray(poses.map { it.name }))
+            put("ltx", isLtx)
         }
         val manifest = AtomicFile(File(directory, "board.json"))
         val output = manifest.startWrite()
@@ -57,21 +62,25 @@ internal data class WanBoard(
                             Uri.parse(record.getString("reference")),
                             record.optString("endReference").takeIf { it.isNotBlank() }?.let(Uri::parse),
                             record.getString("prompt"),
-                            poses
+                            poses,
+                            record.optBoolean("ltx")
                         )
                     }.getOrNull()
                 }
 
-        fun extract(preview: File, directory: File, checkActive: () -> Unit): List<File> {
-            check(directory.mkdirs()) { "Impossible de créer la planche." }
+        fun extract(
+            preview: File, directory: File, frames: Int = PREVIEW_FRAMES, fps: Int = PREVIEW_FPS,
+            checkActive: () -> Unit
+        ): List<File> {
+            check(directory.isDirectory || directory.mkdirs()) { "Impossible de créer la planche." }
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(preview.absolutePath)
                 val poses = List(POSE_COUNT) { index ->
                     checkActive()
-                    val frame = index * (PREVIEW_FRAMES - 1) / (POSE_COUNT - 1)
+                    val frame = index * (frames - 1) / (POSE_COUNT - 1)
                     val bitmap = retriever.getFrameAtTime(
-                        frame * 1_000_000L / PREVIEW_FPS, MediaMetadataRetriever.OPTION_CLOSEST
+                        frame * 1_000_000L / fps, MediaMetadataRetriever.OPTION_CLOSEST
                     ) ?: error("Impossible de lire la pose ${index + 1}.")
                     try {
                         File(directory, "pose-$index.png").apply {
@@ -87,7 +96,7 @@ internal data class WanBoard(
                 }
                 val middle = poses.subList(1, poses.lastIndex)
                 check(!middle[0].readBytes().contentEquals(middle[1].readBytes())) {
-                    "WAN a renvoyé deux poses intermédiaires identiques. Précise le mouvement et réessaie."
+                    "Deux poses intermédiaires sont identiques. Précise le mouvement et réessaie."
                 }
                 return poses
             } finally {

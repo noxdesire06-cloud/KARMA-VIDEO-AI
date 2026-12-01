@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.MediaStore
 import android.widget.MediaController
 import android.widget.VideoView
@@ -79,12 +78,12 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
     var tab by rememberSaveable { mutableStateOf(StudioTab.Create) }
     val savedBoard by viewModel.karmaBoard.collectAsStateWithLifecycle()
     val projects by viewModel.karmaProjects.collectAsStateWithLifecycle()
-    var duration by rememberSaveable { mutableIntStateOf(2) }
     var endPhoto by rememberSaveable { mutableStateOf<Uri?>(null) }
     val board = savedBoard?.takeIf {
         it.reference == state.videoSettings.inputImageUri &&
             it.prompt == state.videoSettings.prompt && it.endReference == endPhoto
     }
+    var consent by remember { mutableStateOf(false) }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
@@ -144,8 +143,10 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
-                                    CreateControls(state, viewModel, board, endPhoto, duration,
-                                        { tab = StudioTab.Models }, { message = it })
+                                    CreateControls(state, viewModel, board,
+                                        onRequest = { consent = true },
+                                        onResults = { tab = StudioTab.Results }
+                                    )
                                 }
                             }
                         }
@@ -181,11 +182,10 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Spacer(Modifier.height(2.dp))
-                        StudioTitle(tab, state.wanModelStatus?.ready == true)
+                        StudioTitle(tab)
                         when (tab) {
                             StudioTab.Create -> CreatePage(
-                                state, viewModel, board, endPhoto, { endPhoto = it }, duration,
-                                { duration = it },
+                                state, viewModel, board, { endPhoto = null },
                                 onImages = {
                                     viewModel.setDomain(AppDomain.ImageStudio)
                                     showAdvanced = true
@@ -234,6 +234,17 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                 }
             }
         }
+        if (consent) {
+            AlertDialog(
+                onDismissRequest = { consent = false },
+                title = { Text("Envoyer la photo à LTX ?") },
+                text = { Text("Ta photo et ta description seront envoyées au Space LTX de Hugging Face pour ce rendu. Utilise une photo que tu peux transmettre. Quota gratuit et file d’attente.") },
+                confirmButton = {
+                    TextButton(onClick = { consent = false; viewModel.prepareKarmaLtxBoard() }) { Text("Envoyer et générer") }
+                },
+                dismissButton = { TextButton(onClick = { consent = false }) { Text("Annuler") } }
+            )
+        }
         (message ?: state.alert)?.let { detail ->
             AlertDialog(
                 onDismissRequest = { message = null; viewModel.clearError() },
@@ -248,14 +259,14 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
 }
 
 @Composable
-private fun StudioTitle(tab: StudioTab, modelReady: Boolean) {
+private fun StudioTitle(tab: StudioTab) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("KARMA", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Black, color = StudioColors.primary, modifier = Modifier.weight(1f))
-            Text(if (modelReady) "WAN installé" else "WAN à installer",
-                color = if (modelReady) StudioColors.secondary else StudioColors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium)
+            if (tab == StudioTab.Create) {
+                Text("LTX · En ligne", color = StudioColors.secondary, style = MaterialTheme.typography.labelMedium)
+            }
         }
         Text(
             when (tab) {
@@ -285,10 +296,7 @@ private fun CreatePage(
     state: QwenUiState,
     viewModel: QwenViewModel,
     board: WanBoard?,
-    endPhoto: Uri?,
-    onEndPhoto: (Uri?) -> Unit,
-    duration: Int,
-    onDuration: (Int) -> Unit,
+    onPhotoChanged: () -> Unit,
     onImages: () -> Unit,
     onResults: () -> Unit,
     onMessage: (String) -> Unit
@@ -297,18 +305,40 @@ private fun CreatePage(
     val task = state.videoTask
     val allowEdit = !task.running
     var selectedPose by rememberSaveable { mutableIntStateOf(-1) }
-    val endPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            viewModel.retainKarmaPhoto(uri)
-            onEndPhoto(uri)
-        }
-    }
     val posePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.replaceKarmaPose(selectedPose, uri)
         selectedPose = -1
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.setVideoInputImage(uri)
+        if (uri != null) {
+            onPhotoChanged()
+            viewModel.setVideoInputImage(uri)
+        }
+    }
+    if (board != null) {
+        Panel {
+            Text("Planche d’animation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            board.pendingLtxClip?.let { clip ->
+                StudioPlayer(clip.absolutePath, Modifier.fillMaxWidth().height(220.dp))
+            }
+            board.poses.chunked(2).forEachIndexed { row, poses ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    poses.forEachIndexed { column, file ->
+                        val index = row * 2 + column
+                        Column(Modifier.weight(1f)) {
+                            StudioImage(Uri.fromFile(file), "Pose ${index + 1}",
+                                Modifier.fillMaxWidth().height(120.dp), ContentScale.Fit)
+                            if (!board.isLtx) {
+                                TextButton(
+                                    onClick = { selectedPose = index; posePicker.launch(arrayOf("image/*")) },
+                                    enabled = allowEdit
+                                ) { Text("Changer la pose ${index + 1}") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     Panel {
         Text("Photo de départ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -340,7 +370,7 @@ private fun CreatePage(
                     Text("Changer la photo")
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { viewModel.setVideoInputImage(null) }, enabled = allowEdit) {
+                IconButton(onClick = { onPhotoChanged(); viewModel.setVideoInputImage(null) }, enabled = allowEdit) {
                     Icon(Icons.Outlined.Close, "Retirer la photo")
                 }
             }
@@ -354,52 +384,6 @@ private fun CreatePage(
             placeholder = { Text("Ex. Il se lève, avance sur la piste et commence à danser.") },
             shape = RoundedCornerShape(16.dp)
         )
-    }
-    if (settings.inputImageUri != null) {
-        Panel {
-            if (endPhoto != null) {
-                StudioImage(endPhoto, "Photo d’arrivée", Modifier.fillMaxWidth().height(160.dp), ContentScale.Fit)
-                Row {
-                    TextButton(onClick = { endPicker.launch(arrayOf("image/*")) }, enabled = allowEdit) {
-                        Text("Changer la photo d’arrivée")
-                    }
-                    IconButton(onClick = { onEndPhoto(null) }, enabled = allowEdit) {
-                        Icon(Icons.Outlined.Close, "Retirer la photo d’arrivée")
-                    }
-                }
-            } else {
-                TextButton(onClick = { endPicker.launch(arrayOf("image/*")) }, enabled = allowEdit) {
-                    Text("Ajouter une photo d’arrivée")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(2, 4).forEach { seconds ->
-                    FilterChip(selected = duration == seconds, onClick = { onDuration(seconds) },
-                        enabled = allowEdit, label = { Text("$seconds s") })
-                }
-            }
-            Text("Vertical · 24 i/s · Calcul sur le téléphone", style = MaterialTheme.typography.bodySmall)
-        }
-    }
-    if (board != null) {
-        Panel {
-            Text("Planche d’animation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            board.poses.chunked(2).forEachIndexed { row, poses ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    poses.forEachIndexed { column, file ->
-                        val index = row * 2 + column
-                        Column(Modifier.weight(1f)) {
-                            StudioImage(Uri.fromFile(file), "Pose ${index + 1}",
-                                Modifier.fillMaxWidth().height(120.dp), ContentScale.Fit)
-                            TextButton(
-                                onClick = { selectedPose = index; posePicker.launch(arrayOf("image/*")) },
-                                enabled = allowEdit
-                            ) { Text("Changer la pose ${index + 1}") }
-                        }
-                    }
-                }
-            }
-        }
     }
     if (!task.running && task.error != null) {
         Text("La génération a échoué.", color = StudioColors.error)
@@ -416,49 +400,38 @@ private fun CreateControls(
     state: QwenUiState,
     viewModel: QwenViewModel,
     board: WanBoard?,
-    endPhoto: Uri?,
-    duration: Int,
-    onModels: () -> Unit,
-    onMessage: (String) -> Unit
+    onRequest: () -> Unit,
+    onResults: () -> Unit
 ) {
-    val context = LocalContext.current
     val settings = state.videoSettings
     val task = state.videoTask
-    val ready = state.wanModelStatus?.ready == true
-    when {
-        task.running -> {
-            val progress = task.progress
-            if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            else LinearProgressIndicator(progress = { progress.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
-            val stage = task.status.takeIf {
-                it.startsWith("Segment ") || it.startsWith("Assemblage") ||
-                    it == "Calcul des poses" || it == "Import de la pose"
-            }
-            Text(listOfNotNull(stage, progress?.let { "$it %" }).joinToString(" · ").ifBlank { "Génération en cours sur le téléphone…" })
-            if (task.status != "Import de la pose") {
-                OutlinedButton(viewModel::cancelVideoGeneration, modifier = Modifier.fillMaxWidth()) { Text("Arrêter") }
-            }
+    if (task.running) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        Text(task.status)
+        if (task.status != "Import de la pose" && task.status != "Enregistrement de la création") {
+            OutlinedButton(viewModel::cancelVideoGeneration, modifier = Modifier.fillMaxWidth()) { Text("Arrêter") }
         }
-        !ready -> Button(onModels, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-            Text("Installer le moteur local")
-        }
-        else -> Button(
-            onClick = {
-                val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                    context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: 0 else 0
-                if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
-                    onMessage("Le téléphone est trop chaud pour démarrer une génération. Réessaie après refroidissement.")
-                } else {
-                    if (board == null) viewModel.prepareKarmaBoard(endPhoto)
-                    else viewModel.renderKarmaBoard(duration, thermal >= PowerManager.THERMAL_STATUS_MODERATE)
-                }
-            },
-            enabled = state.activeTask == null && settings.inputImageUri != null && settings.prompt.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
-        ) {
-            Text(if (board == null) "Prévisualiser la planche" else "Valider et générer",
-                fontWeight = FontWeight.Bold)
-        }
+        return
+    }
+
+    val pending = board?.pendingLtxClip
+    val saved = board != null && board.isLtx && pending == null &&
+        state.videoGallery.any { it.id == "ltx-${board.directory.name}" }
+    Button(
+        onClick = when {
+            pending != null -> viewModel::keepKarmaLtxBoard
+            saved -> onResults
+            else -> onRequest
+        },
+        enabled = state.activeTask == null && (pending != null || saved ||
+            (settings.inputImageUri != null && settings.prompt.isNotBlank())),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+    ) {
+        Text(when {
+            pending != null -> "Valider et garder la vidéo"
+            saved -> "Voir la création"
+            else -> "Créer l’aperçu LTX"
+        }, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -648,7 +621,7 @@ private fun SettingsPageKarma(onModels: () -> Unit, onAdvanced: () -> Unit) {
     val context = LocalContext.current
     Panel {
         Text("Calcul sur le téléphone", style = MaterialTheme.typography.titleMedium)
-        Text("WAN génère sans compte, sans clé API et sans connexion une fois le moteur installé.")
+        Text("LTX nécessite une connexion et utilise une file gratuite à quota limité. Les projets et l’export MP4 restent accessibles hors ligne.")
         Text("Sur Dimensity 9300+, le mode CPU évite les blocages OpenCL du GPU.")
     }
     Panel {

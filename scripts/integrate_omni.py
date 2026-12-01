@@ -44,7 +44,7 @@ edit(k, '                        QwenApp(viewModel, llmViewModel, decisionViewMo
      """                        KarmaStudio(appState, viewModel) {
                             QwenApp(viewModel, llmViewModel, decisionViewModel, hubViewModel, kbViewModel)
                         }""")
-for name, package in [("KarmaStudio", "ui"), ("KarmaVideoProfile", "data")]:
+for name, package in [("KarmaStudio", "ui"), ("KarmaVideoProfile", "data"), ("LtxPreview", "engine")]:
     shutil.copy2(karma / f"native-ui/{name}.kt", app / f"src/main/java/com/tiggy/qwenimage/{package}/{name}.kt")
 # Disable upstream self-update entry point at the manifest level: this APK uses KARMA releases.
 edit(m, '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />', '')
@@ -474,6 +474,74 @@ edit(vm, '    fun startVideoGeneration() = startVideoGeneration(false)', '''    
         }
     }
 
+    internal fun prepareKarmaLtxBoard() {
+        if (rejectIfBusy(TaskDomain.Video)) return
+        val current = _state.value.videoSettings
+        val reference = current.inputImageUri ?: return
+        if (current.prompt.isBlank()) return
+        val id = UUID.randomUUID().toString()
+        if (!beginTask(TaskDomain.Video, id, VideoBackend.CloudLtx, "Préparation de la photo")) return
+        karmaDraftJob = viewModelScope.launch(Dispatchers.IO) {
+            val directory = File(karmaBoardRoot, id)
+            val photo = File(directory, "source.tmp.png")
+            val clip = File(directory, "ltx-draft.mp4")
+            var saved = false
+            try {
+                check(directory.mkdirs()) { "Impossible de préparer le projet." }
+                videoEngine.saveBoardPose(reference, photo, 512)
+                val frames = LtxPreview.render(photo, current.prompt.trim(), clip) { stage ->
+                    updateTask(TaskDomain.Video, id) { it.copy(status = stage) }
+                }
+                val operation = currentCoroutineContext()
+                val poses = WanBoard.extract(clip, directory, frames, 24) { operation.ensureActive() }
+                operation.ensureActive()
+                val board = WanBoard(reference, null, current.prompt, poses, isLtx = true)
+                board.save()
+                saved = true
+                karmaBoard.value = board
+                finishTask(TaskDomain.Video, id) {
+                    it.copy(progress = 100, status = "Planche prête", error = null, resultPath = null)
+                }
+            } catch (error: Exception) {
+                val cancelled = error is CancellationException || !currentCoroutineContext().isActive
+                finishTask(TaskDomain.Video, id) {
+                    it.copy(
+                        status = if (cancelled) "Aperçu arrêté" else "Aperçu indisponible",
+                        error = if (cancelled) null else error.localizedMessage,
+                        resultPath = null
+                    )
+                }
+            } finally {
+                photo.delete()
+                if (!saved) directory.deleteRecursively()
+            }
+        }
+    }
+
+    internal fun keepKarmaLtxBoard() {
+        val board = karmaBoard.value ?: return
+        val current = _state.value.videoSettings
+        if (board.reference != current.inputImageUri || board.prompt != current.prompt) return
+        val pending = board.pendingLtxClip ?: return
+        val id = UUID.randomUUID().toString()
+        if (!beginTask(TaskDomain.Video, id, VideoBackend.CloudLtx, "Enregistrement de la création")) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val item = videoEngine.keepLtxPreview(pending, board.directory.name, current)
+                _state.update { state ->
+                    state.copy(videoGallery = listOf(item) + state.videoGallery.filter { it.id != item.id })
+                }
+                finishTask(TaskDomain.Video, id) {
+                    it.copy(status = "Création prête", error = null, resultPath = item.videoPath)
+                }
+            } catch (error: Exception) {
+                finishTask(TaskDomain.Video, id) {
+                    it.copy(status = "Enregistrement impossible", error = error.localizedMessage, resultPath = null)
+                }
+            }
+        }
+    }
+
     internal fun prepareKarmaBoard(lastPhoto: Uri?) {
         if (rejectIfBusy(TaskDomain.Video)) return
         val current = _state.value.videoSettings
@@ -561,7 +629,7 @@ edit(vm, '    fun startVideoGeneration() = startVideoGeneration(false)', '''    
     }
 
     fun startVideoGeneration() = startVideoGeneration(false)''')
-edit(vm, 'import kotlinx.coroutines.isActive', 'import kotlinx.coroutines.isActive\nimport kotlinx.coroutines.ensureActive\nimport com.tiggy.qwenimage.engine.WanBoard')
+edit(vm, 'import kotlinx.coroutines.isActive', 'import kotlinx.coroutines.isActive\nimport kotlinx.coroutines.ensureActive\nimport com.tiggy.qwenimage.engine.WanBoard\nimport com.tiggy.qwenimage.engine.LtxPreview')
 edit(vm, '''    fun startVideoGeneration(fiveSeconds: Boolean) {
         if (rejectIfBusy(TaskDomain.Video)) return
         val settings = _state.value.videoSettings''', '''    fun startVideoGeneration(fiveSeconds: Boolean) =
@@ -589,3 +657,21 @@ edit(e, '            return target\n        } catch (error: Throwable)', '      
 
 edit(e, '            initImageFile = settings.inputImageUri?.let { copyReferenceImage(it, videoId, maxOf(settings.width, settings.height)) }',
      '            if (job.karmaAnchors.isEmpty()) initImageFile = settings.inputImageUri?.let { copyReferenceImage(it, videoId, maxOf(settings.width, settings.height)) }')
+
+edit(e, '    internal fun saveBoardPose(', """    internal fun keepLtxPreview(source: File, projectId: String, settings: VideoSettings): VideoItem {
+        val target = File(videoDir, "ltx-$projectId.mp4")
+        check(!target.exists() && source.renameTo(target)) { "Impossible de garder le MP4." }
+        try {
+            return createItem(
+                file = target, settings = settings, backend = VideoBackend.CloudLtx,
+                fallbackDuration = 73f / 24f, fallbackFps = 24
+            ).also(::saveMetadata)
+        } catch (error: Exception) {
+            target.renameTo(source)
+            throw error
+        }
+    }
+
+    internal fun saveBoardPose(""")
+
+edit(v.parent / "TaskUiState.kt", "LocalWan, LocalYue2 }", "LocalWan, LocalYue2, CloudLtx }")

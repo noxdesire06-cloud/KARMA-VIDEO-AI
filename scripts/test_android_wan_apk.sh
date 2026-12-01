@@ -96,7 +96,7 @@ if ! grep -q 'karma-photo.png' "$out/screen.xml" && grep -q 'text="Download"' "$
 fi
 tap_text 'karma-photo.png'
 tap_text 'Changer la photo' check
-tap_text 'Installer le moteur local' check
+tap_text 'Créer l’aperçu LTX' check
 adb exec-out screencap -p > "$out/photo.png"
 tap_text 'Mes créations'
 tap_text 'Tes vidéos' check
@@ -168,3 +168,26 @@ tap_text 'Mes projets'
 tap_text 'Projet de contrôle WAN' check
 tap_text 'Ouvrir'
 tap_text 'Planche d’animation' scroll
+
+# Exercise cloud-preview approval in airplane mode, using a local video fixture.
+# This test deliberately performs zero external requests.
+ltx_project=files/wan-boards/test-ltx-project
+adb shell run-as "$package" mkdir -p "$ltx_project"
+for index in 0 1 2 3; do
+    adb shell "run-as $package sh -c 'cat > $ltx_project/pose-$index.png'" < "$out/pose-$index.png"
+done
+adb shell "run-as $package sh -c 'cat > $ltx_project/ltx-draft.mp4'" < "$out/wan-android.mp4"
+jq -n --arg ref "file://$home_dir/$ltx_project/pose-0.png" \
+    '{reference:$ref,prompt:"Projet LTX de contrôle",ltx:true,poses:["pose-0.png","pose-1.png","pose-2.png","pose-3.png"]}' |
+    adb shell "run-as $package sh -c 'cat > $ltx_project/board.json'"
+tap_text 'Mes projets'
+tap_text 'Projet LTX de contrôle' check
+tap_text 'Ouvrir'
+tap_text 'Valider et garder la vidéo'
+tap_text 'Voir la création'
+tap_text 'Projet LTX de contrôle' check
+adb shell run-as "$package" test -s files/omni_video/ltx-test-ltx-project.mp4
+if adb shell run-as "$package" test -f "$ltx_project/ltx-draft.mp4"; then
+    echo "The approved LTX draft was not moved into the gallery" >&2
+    exit 1
+fi
