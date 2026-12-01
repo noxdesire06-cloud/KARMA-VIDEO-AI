@@ -403,8 +403,10 @@ func create_reference(description: String, style: String) -> Dictionary:
             var result: Dictionary = await verify_native_sd15(prompt, "watermark, text, unwanted people")
             if result.get("ok", false):
                 return {"ok": true, "image": result["image"], "provider": "MNN native SD15", "inference_verified": true}
-            # Explicit native failure must be visible; never silently invent a drawing.
-            return result
+            # Fall back only if no native inference could have started.
+            if str(result.get("error", "")) not in ["native_android_plugin_unavailable", "native_sd15_bridge_not_in_apk"]:
+                return result
+            last_error = str(result.get("error", "native unavailable"))
     var service: Dictionary = await _ensure_drawing_service()
     if not service.get("ok", false):
         return service
