@@ -52,6 +52,7 @@ import com.tiggy.qwenimage.data.ModelDownloadManager
 import com.tiggy.qwenimage.data.VideoItem
 import com.tiggy.qwenimage.engine.MediaExportBridge
 import com.tiggy.qwenimage.engine.WanBoard
+import com.tiggy.qwenimage.engine.exportKarmaScenes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -89,13 +90,28 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
     }
     var consent by remember { mutableStateOf(false) }
     var editingBoard by rememberSaveable { mutableStateOf(false) }
-    var approvingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var continuationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var nextPrompt by rememberSaveable { mutableStateOf("") }
+    val continuation = projects.firstOrNull { it.directory.name == continuationId }
+    val projectId = continuation?.projectId ?: board?.takeIf { it.isLtx }?.projectId
+    val projectScenes = (projects + listOfNotNull(board))
+        .distinctBy { it.directory.name }
+        .filter { it.isLtx && it.projectId == projectId }
+        .sortedBy { it.sceneNumber }
+    val projectVideos = projectScenes.mapNotNull { scene ->
+        state.videoGallery.firstOrNull { it.id == "ltx-${scene.directory.name}" }
+    }
+    val lastScene = projectScenes.lastOrNull()
+    val continuationReady = continuation != null && board?.parentProjectId == continuation.projectId &&
+        board?.sceneNumber == continuation.sceneNumber + 1
+    val editingContinuation = continuation != null && !continuationReady
+
     val task = state.videoTask
     val boardVideo = board?.takeIf { it.isLtx }?.let { project ->
         state.videoGallery.firstOrNull { it.id == "ltx-${project.directory.name}" }
     }
     val pendingClip = board?.pendingLtxClip
-    val showingReview = tab == StudioTab.Create && board != null && !editingBoard
+    val showingReview = tab == StudioTab.Create && board != null && !editingBoard && !editingContinuation
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
@@ -103,10 +119,15 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var pendingLegacySave by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteLegacyExport by rememberSaveable { mutableStateOf(false) }
     val legacySave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { uri ->
         val file = pendingLegacySave?.let(::File)
         pendingLegacySave = null
-        if (uri != null && file != null) scope.launch {
+        val deleteAfterSave = deleteLegacyExport
+        deleteLegacyExport = false
+        if (uri == null) {
+            if (deleteAfterSave) file?.delete()
+        } else if (file != null) scope.launch {
             exporting = true
             try {
                 withContext(Dispatchers.IO) { context.copyToUri(file, uri) }
@@ -116,6 +137,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
             } catch (error: Exception) {
                 message = error.localizedMessage ?: "Enregistrement impossible."
             } finally {
+                if (deleteAfterSave) file.delete()
                 exporting = false
             }
         }
@@ -147,32 +169,74 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
         selectedId = videoId
         tab = StudioTab.Results
     }
+    val exportProject: () -> Unit = {
+        val clips = projectVideos.toList()
+        if (clips.size == 1) {
+            exportVideo(clips.single())
+        } else if (!exporting && clips.size > 1) {
+            exporting = true
+            scope.launch {
+                var output: File? = null
+                try {
+                    val destination = withContext(Dispatchers.IO) {
+                        File.createTempFile("karma-scenes-", ".mp4", context.cacheDir)
+                    }
+                    output = destination
+                    exportKarmaScenes(context, clips.map { File(it.videoPath) }, destination)
+                    check(destination.length() > 0) { "Le montage est vide." }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        withContext(Dispatchers.IO) { context.saveVideoToGallery(destination, "projet-${System.currentTimeMillis()}") }
+                        message = "MP4 enregistré dans Films / KARMA."
+                    } else {
+                        pendingLegacySave = destination.absolutePath
+                        deleteLegacyExport = true
+                        legacySave.launch("KARMA-projet.mp4")
+                        output = null
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    message = error.localizedMessage ?: "Impossible d’assembler les scènes."
+                } finally {
+                    output?.delete()
+                    exporting = false
+                }
+            }
+        }
+    }
     val startNew: () -> Unit = {
         endPhoto = null
         editingBoard = false
+        continuationId = null
+        nextPrompt = ""
         selectedId = null
         viewModel.setVideoInputImage(null)
         viewModel.setVideoPrompt("")
         tab = StudioTab.Create
     }
-    LaunchedEffect(approvingId, task.running, task.resultPath, task.error, boardVideo) {
-        val id = approvingId
-        if (id != null && !task.running) {
-            if (boardVideo != null && boardVideo.id == id && task.resultPath == boardVideo.videoPath) {
-                if (tab == StudioTab.Create) openVideo(id)
-                approvingId = null
-            } else if (task.error != null) {
-                approvingId = null
-            }
+    val continueScene: (WanBoard) -> Unit = { scene ->
+        scope.launch {
+            val draft = withContext(Dispatchers.IO) { scene.loadNextDraft() }
+            nextPrompt = draft
+            continuationId = scene.directory.name
+            editingBoard = false
+            tab = StudioTab.Create
         }
     }
-    LaunchedEffect(tab, savedBoard) {
-        if (tab == StudioTab.Projects) viewModel.refreshKarmaProjects()
+    LaunchedEffect(continuationReady) {
+        if (continuationReady) {
+            continuationId = null
+            nextPrompt = ""
+        }
     }
-    BackHandler(enabled = showAdvanced || tab != StudioTab.Create || editingBoard) {
+    LaunchedEffect(tab) {
+        viewModel.refreshKarmaProjects()
+    }
+    BackHandler(enabled = showAdvanced || tab != StudioTab.Create || editingBoard || editingContinuation) {
         when {
             showAdvanced -> showAdvanced = false
             selectedId != null -> selectedId = null
+            tab == StudioTab.Create && editingContinuation -> continuationId = null
             tab == StudioTab.Create && editingBoard -> editingBoard = false
             tab == StudioTab.Models -> tab = StudioTab.Settings
             else -> tab = StudioTab.Create
@@ -212,6 +276,22 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                             onClick = { exportVideo(selected) }, enabled = !exporting,
                                             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
                                         ) { Text(if (exporting) "Enregistrement…" else "Enregistrer dans la galerie") }
+                                    } else if (editingContinuation && !task.running) {
+                                        Button(
+                                            onClick = {
+                                                focus.clearFocus()
+                                                keyboard?.hide()
+                                                consent = true
+                                            },
+                                            enabled = nextPrompt.isNotBlank() && state.activeTask == null,
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                                        ) { Text("Générer l’aperçu") }
+                                    } else if (tab == StudioTab.Create && showingReview && boardVideo != null && !task.running) {
+                                        Button(
+                                            onClick = exportProject,
+                                            enabled = !exporting && projectVideos.isNotEmpty(),
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                                        ) { Text(if (exporting) "Enregistrement…" else "Enregistrer dans la galerie") }
                                     } else if (editingBoard && board != null && !task.running) {
                                         Button(
                                             onClick = {
@@ -231,10 +311,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                                 keyboard?.hide()
                                                 consent = true
                                             },
-                                            onKeep = {
-                                                approvingId = board?.let { "ltx-${it.directory.name}" }
-                                                viewModel.keepKarmaLtxBoard()
-                                            },
+                                            onKeep = viewModel::keepKarmaLtxBoard,
                                             onResults = openVideo
                                         )
                                     }
@@ -274,21 +351,74 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         Spacer(Modifier.height(2.dp))
                         StudioTitle(tab)
                         when (tab) {
-                            StudioTab.Create -> CreatePage(
-                                state, viewModel, board.takeIf { showingReview },
-                                onPhotoChanged = { endPhoto = null },
-                                onEdit = { editingBoard = true },
-                                onMessage = { message = it }
-                            )
-                            StudioTab.Projects -> ProjectList(projects, state.activeTask == null) { project ->
+                            StudioTab.Create -> {
+                                if (editingContinuation && continuation != null) {
+                                    Panel {
+                                        Text("Continuer la scène", style = MaterialTheme.typography.titleLarge)
+                                        StudioImage(Uri.fromFile(continuation.poses.last()), "Dernière image",
+                                            Modifier.fillMaxWidth().height(128.dp), ContentScale.Fit)
+                                        OutlinedTextField(
+                                            value = nextPrompt, onValueChange = { nextPrompt = it },
+                                            enabled = state.activeTask == null,
+                                            modifier = Modifier.fillMaxWidth(), minLines = 2,
+                                            label = { Text("Que se passe-t-il ensuite ?") }
+                                        )
+                                        task.error?.let { Text(it, color = StudioColors.error) }
+                                    }
+                                } else {
+                                    CreatePage(
+                                        state, viewModel, board.takeIf { showingReview },
+                                        onPhotoChanged = { endPhoto = null },
+                                        onEdit = { editingBoard = true },
+                                        onMessage = { message = it }
+                                    )
+                                }
+                                if (projectVideos.isNotEmpty() && (showingReview || editingContinuation)) {
+                                    Panel {
+                                        Text("Scènes du projet", style = MaterialTheme.typography.titleMedium)
+                                        Text("Environ ${projectVideos.size * 3} s", style = MaterialTheme.typography.bodySmall)
+                                        projectVideos.forEachIndexed { index, video ->
+                                            TextButton(onClick = { openVideo(video.id) }) {
+                                                Text("Lire la scène ${index + 1}")
+                                            }
+                                        }
+                                        if (editingContinuation || pendingClip != null) {
+                                            TextButton(onClick = exportProject, enabled = !exporting) {
+                                                Text("Enregistrer les scènes validées")
+                                            }
+                                        } else if (lastScene != null && boardVideo != null) {
+                                            OutlinedButton(
+                                                onClick = { continueScene(lastScene) },
+                                                enabled = state.activeTask == null && !exporting
+                                            ) { Text("Continuer la scène") }
+                                            TextButton(onClick = startNew, enabled = state.activeTask == null) {
+                                                Text("Nouveau projet")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            StudioTab.Projects -> ProjectList(
+                                projects.groupBy { it.projectId }.values.map { group -> group.maxBy { it.sceneNumber } },
+                                state.activeTask == null
+                            ) { project ->
+                                continuationId = null
+                                nextPrompt = ""
                                 viewModel.openKarmaProject(project)
                                 endPhoto = project.endReference
                                 editingBoard = false
                                 tab = StudioTab.Create
+                                if (project.isLtx && project.pendingLtxClip == null) scope.launch {
+                                    nextPrompt = withContext(Dispatchers.IO) { project.loadNextDraft() }
+                                    if (nextPrompt.isNotBlank()) continuationId = project.directory.name
+                                }
                             }
                             StudioTab.Results -> ResultsPage(
                                 state, selected, exporting, onSelect = { selectedId = it },
-                                onCreate = startNew, onExport = exportVideo
+                                onCreate = startNew, onExport = exportVideo,
+                                onReturnToProject = if (selected != null && projectVideos.any { it.id == selected.id }) {
+                                    { selectedId = null; tab = StudioTab.Create }
+                                } else null
                             )
                             StudioTab.Models -> ModelsPageKarma(state, viewModel) { showAdvanced = true }
                             StudioTab.Settings -> SettingsPageKarma(
@@ -308,10 +438,20 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
         if (consent) {
             AlertDialog(
                 onDismissRequest = { consent = false },
-                title = { Text("Envoyer la photo à LTX ?") },
-                text = { Text("Ta photo et ta description seront envoyées à LTX sur Hugging Face. L’aperçu utilise le quota gratuit.") },
+                title = { Text("Envoyer l’image à LTX ?") },
+                text = {
+                    Text(if (editingContinuation) {
+                        "La dernière image et la description de la suite seront envoyées à LTX sur Hugging Face."
+                    } else {
+                        "Ta photo et ta description seront envoyées à LTX sur Hugging Face. L’aperçu utilise le quota gratuit."
+                    })
+                },
                 confirmButton = {
-                    TextButton(onClick = { consent = false; editingBoard = false; viewModel.prepareKarmaLtxBoard() }) { Text("Envoyer et générer") }
+                    TextButton(onClick = {
+                        consent = false
+                        editingBoard = false
+                        viewModel.prepareKarmaLtxBoard(continuation.takeIf { editingContinuation }, nextPrompt)
+                    }) { Text("Envoyer et générer") }
                 },
                 dismissButton = { TextButton(onClick = { consent = false }) { Text("Annuler") } }
             )
@@ -413,7 +553,9 @@ private fun CreatePage(
             board.pendingLtxClip?.let { clip ->
                 StudioPlayer(clip.absolutePath, Modifier.fillMaxWidth().height(188.dp))
             }
-            TextButton(onClick = onEdit, enabled = allowEdit) { Text("Modifier la photo ou le mouvement") }
+            if (board.parentProjectId == null) {
+                TextButton(onClick = onEdit, enabled = allowEdit) { Text("Modifier la photo ou le mouvement") }
+            }
         }
         photo == null -> Panel {
             Text("Photo de départ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -491,7 +633,7 @@ private fun CreateControls(
         modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
     ) {
         Text(when {
-            pending -> "Valider la vidéo"
+            pending -> "Garder cette scène"
             saved != null -> "Ouvrir la vidéo"
             else -> "Générer l’aperçu"
         }, fontWeight = FontWeight.Bold)
@@ -520,11 +662,16 @@ private fun ResultsPage(
     exporting: Boolean,
     onSelect: (String?) -> Unit,
     onCreate: () -> Unit,
-    onExport: (VideoItem) -> Unit
+    onExport: (VideoItem) -> Unit,
+    onReturnToProject: (() -> Unit)?
 ) {
     if (selected != null) {
         Panel {
-            TextButton(onClick = { onSelect(null) }) { Text("Retour aux résultats") }
+            if (onReturnToProject != null) {
+                TextButton(onClick = onReturnToProject) { Text("Retour au projet") }
+            } else {
+                TextButton(onClick = { onSelect(null) }) { Text("Retour aux résultats") }
+            }
             Text(selected.prompt, style = MaterialTheme.typography.titleMedium)
             StudioPlayer(selected.videoPath, Modifier.fillMaxWidth().height(280.dp))
             Text(videoDetails(selected), style = MaterialTheme.typography.bodySmall)

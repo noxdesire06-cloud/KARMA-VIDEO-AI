@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Merge the pinned Omni source into a single KARMA APK build tree."""
 from pathlib import Path
+import os
 import shutil, sys
 karma, omni = map(Path, sys.argv[1:3])
 app = omni / "app"
@@ -30,12 +31,15 @@ shutil.copytree(karma / "recovered/mobilei2v/native/mnnarm64/src", app / "src/ma
 # The recovered JNI bridge is retained but not packaged until ABI parity is tested.
 shutil.copytree(karma / "app/src/main/jniLibs", omni / "karma-recovered-native", dirs_exist_ok=True)
 g = app / "build.gradle"
-edit(g, "applicationId 'com.tiggy.omnipocket'", "applicationId 'ai.karma.video.ltx.studio'")
+scenes_edition = os.getenv("KARMA_STUDIO_SCENES") == "true"
+studio_package = "ai.karma.video.ltx.studio.scenes" if scenes_edition else "ai.karma.video.ltx.studio"
+edit(g, "applicationId 'com.tiggy.omnipocket'", f"applicationId '{studio_package}'")
 edit(g, "versionCode 6", "versionCode (200000 + (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger() * 100 + (System.getenv('GITHUB_RUN_ATTEMPT') ?: '1').toInteger())")
 edit(g, "versionName '0.2.4'", 'versionName "2.0.' + '${System.getenv(\'GITHUB_RUN_NUMBER\') ?: \'0\'}.${System.getenv(\'GITHUB_RUN_ATTEMPT\') ?: \'1\'}"')
 edit(g, "dependencies {", "dependencies {\n    implementation 'androidx.media3:media3-transformer:1.5.1'")
 m = app / "src/main/AndroidManifest.xml"
-edit(m, 'android:label="@string/app_name"', 'android:label="KARMA VIDEO AI Studio"')
+studio_label = "KARMA Studio Scènes" if scenes_edition else "KARMA VIDEO AI Studio"
+edit(m, 'android:label="@string/app_name"', f'android:label="{studio_label}"')
 edit(m, '        <service', '        <activity android:name="ai.karma.video.MainActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />\n        <service')
 k = app / "src/main/java/com/tiggy/qwenimage/MainActivity.kt"
 edit(k, 'import com.tiggy.qwenimage.ui.QwenApp', 'import com.tiggy.qwenimage.ui.KarmaStudio\nimport com.tiggy.qwenimage.ui.QwenApp')
@@ -44,7 +48,7 @@ edit(k, '                        QwenApp(viewModel, llmViewModel, decisionViewMo
      """                        KarmaStudio(appState, viewModel) {
                             QwenApp(viewModel, llmViewModel, decisionViewModel, hubViewModel, kbViewModel)
                         }""")
-for name, package in [("KarmaStudio", "ui"), ("KarmaVideoProfile", "data"), ("LtxPreview", "engine")]:
+for name, package in [("KarmaStudio", "ui"), ("KarmaVideoProfile", "data"), ("LtxPreview", "engine"), ("KarmaSceneExport", "engine")]:
     shutil.copy2(karma / f"native-ui/{name}.kt", app / f"src/main/java/com/tiggy/qwenimage/{package}/{name}.kt")
 # Disable upstream self-update entry point at the manifest level: this APK uses KARMA releases.
 edit(m, '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />', '')
@@ -474,11 +478,13 @@ edit(vm, '    fun startVideoGeneration() = startVideoGeneration(false)', '''    
         }
     }
 
-    internal fun prepareKarmaLtxBoard() {
+    internal fun prepareKarmaLtxBoard(previous: WanBoard? = null, nextPrompt: String = "") {
         if (rejectIfBusy(TaskDomain.Video)) return
         val current = _state.value.videoSettings
-        val reference = current.inputImageUri ?: return
-        if (current.prompt.isBlank()) return
+        if (previous != null && !previous.isLtx) return
+        val reference = previous?.let { Uri.fromFile(it.poses.last()) } ?: current.inputImageUri ?: return
+        val prompt = if (previous == null) current.prompt else nextPrompt
+        if (prompt.isBlank()) return
         val id = UUID.randomUUID().toString()
         if (!beginTask(TaskDomain.Video, id, VideoBackend.CloudLtx, "Préparation de la photo")) return
         karmaDraftJob = viewModelScope.launch(Dispatchers.IO) {
@@ -488,8 +494,13 @@ edit(vm, '    fun startVideoGeneration() = startVideoGeneration(false)', '''    
             var saved = false
             try {
                 check(directory.mkdirs()) { "Impossible de préparer le projet." }
-                videoEngine.saveBoardPose(reference, photo, 512)
-                val frames = LtxPreview.render(photo, current.prompt.trim(), clip) { stage ->
+                if (previous == null) {
+                    videoEngine.saveBoardPose(reference, photo, 512)
+                } else {
+                    previous.saveNextDraft(prompt)
+                    previous.poses.last().copyTo(photo)
+                }
+                val frames = LtxPreview.render(photo, prompt.trim(), clip) { stage ->
                     updateTask(TaskDomain.Video, id) { it.copy(status = stage) }
                 }
                 val operation = currentCoroutineContext()
@@ -497,10 +508,19 @@ edit(vm, '    fun startVideoGeneration() = startVideoGeneration(false)', '''    
                     operation.ensureActive()
                 }
                 operation.ensureActive()
-                val board = WanBoard(reference, null, current.prompt, poses, isLtx = true)
+                val board = WanBoard(
+                    reference, null, prompt, poses, isLtx = true,
+                    parentProjectId = previous?.projectId,
+                    sceneNumber = (previous?.sceneNumber ?: 0) + 1
+                )
                 board.save()
                 saved = true
+                if (previous != null) {
+                    setVideoInputImage(reference)
+                    setVideoPrompt(prompt)
+                }
                 karmaBoard.value = board
+                refreshKarmaProjects()
                 finishTask(TaskDomain.Video, id) {
                     it.copy(progress = 100, status = "Planche prête", error = null, resultPath = null)
                 }

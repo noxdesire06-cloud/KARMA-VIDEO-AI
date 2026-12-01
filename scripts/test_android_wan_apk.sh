@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-package=ai.karma.video.ltx.studio
+package=${KARMA_STUDIO_PACKAGE:-ai.karma.video.ltx.studio}
 activity="$package/com.tiggy.qwenimage.MainActivity"
 out=android-test-result
 mkdir -p "$out"
@@ -57,6 +57,78 @@ PY
     return 1
 }
 
+if [[ ${KARMA_TEST_SCENES_ONLY:-false} == true ]]; then
+    (cd apk && sha256sum -c APK-SHA256.txt)
+    adb install legacy-apk/KARMA-VIDEO-AI-v2.0.24.1.apk
+    adb install apk/*.apk
+    adb shell pm path ai.karma.video.ltx.studio
+    adb shell pm path "$package"
+    adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+    adb shell cmd connectivity airplane-mode enable
+    adb shell svc wifi disable
+    home_dir=$(adb shell run-as "$package" pwd | tr -d '\r')
+    fixture=ltx-fixture/ltx-android-live.mp4
+    ffmpeg -v error -y -i "$fixture" -frames:v 1 "$out/scene-pose.png"
+    ffmpeg -v error -y -i "$fixture" -an -c:v copy "$out/first.mp4"
+    ffmpeg -v error -y -i "$fixture" -an -vf hflip -pix_fmt yuv420p -c:v libx264 "$out/second.mp4"
+    seed_scene() {
+        local name=$1 number=$2 input=$3 dir="files/wan-boards/$1" index
+        adb shell run-as "$package" mkdir -p "$dir"
+        for index in 0 1 2 3; do
+            adb shell "run-as $package sh -c 'cat > $dir/pose-$index.png'" < "$out/scene-pose.png"
+        done
+        adb shell "run-as $package sh -c 'cat > $dir/ltx-draft.mp4'" < "$input"
+        jq -n --arg ref "file://$home_dir/$dir/pose-0.png" --argjson scene "$number" '
+            {reference:$ref,prompt:("Scène de contrôle " + ($scene|tostring)),ltx:true,scene:$scene,
+             poses:["pose-0.png","pose-1.png","pose-2.png","pose-3.png"]} |
+            if $scene == 2 then .project = "test-first" else . end
+        ' | adb shell "run-as $package sh -c 'cat > $dir/board.json'"
+    }
+    seed_scene test-first 1 "$out/first.mp4"
+    adb shell am start -W -n "$activity"
+    tap_text 'Mes projets'
+    tap_text 'Ouvrir'
+    tap_text 'Garder cette scène'
+    tap_text 'Continuer la scène' scroll
+    tap_text 'Que se passe-t-il ensuite'
+    adb shell input text 'Tourne'
+    adb shell input keyevent 4
+    tap_text 'Générer l’aperçu'
+    tap_text 'Envoyer et générer'
+    draft=files/wan-boards/test-first/next-scene.txt
+    for attempt in {1..15}; do
+        if adb exec-out run-as "$package" cat "$draft" 2>/dev/null | grep -Fxq 'Tourne'; then break; fi
+        sleep 1
+    done
+    adb exec-out run-as "$package" cat "$draft" | grep -Fxq 'Tourne'
+    adb shell am force-stop "$package"
+    adb shell am start -W -n "$activity"
+    tap_text 'Mes projets'
+    tap_text 'Ouvrir'
+    tap_text 'Tourne' check
+    tap_text 'Enregistrer les scènes validées' scroll
+    tap_text 'MP4 enregistré dans Films / KARMA' check
+    adb shell am force-stop "$package"
+    seed_scene test-second 2 "$out/second.mp4"
+    adb shell am start -W -n "$activity"
+    tap_text 'Mes projets'
+    tap_text 'Ouvrir'
+    tap_text 'Garder cette scène'
+    tap_text 'Environ 6 s' scroll
+    tap_text 'Enregistrer dans la galerie'
+    tap_text 'MP4 enregistré dans Films / KARMA' check
+    assembled=$(adb shell 'ls /sdcard/Movies/KARMA/KARMA-projet-*.mp4' | tr -d '\r')
+    adb pull "$assembled" "$out/karma-two-scenes.mp4"
+    ffmpeg -v error -xerror -i "$out/karma-two-scenes.mp4" -f null -
+    ffprobe -v error -count_frames -show_entries stream=codec_type,codec_name,nb_read_frames:format=duration \
+        -of json "$out/karma-two-scenes.mp4" | tee "$out/karma-two-scenes.json" |
+        jq -e '(.streams | length) == 1 and
+            (.streams[0] | .codec_type == "video" and .codec_name == "h264" and
+             (.nb_read_frames | tonumber | . >= 144 and . <= 146)) and
+            (.format.duration | tonumber | . >= 5.95 and . <= 6.15)'
+    exit 0
+fi
+
 adb shell getprop ro.product.cpu.abilist | tee "$out/abi.txt" | grep arm64-v8a
 (cd apk && sha256sum -c APK-SHA256.txt)
 mapfile -t apks < <(find apk -name '*.apk')
@@ -107,7 +179,7 @@ tap_text 'Décris le mouvement'
 adb shell input text 'Tourne%sla%stete'
 adb shell input keyevent BACK
 tap_text 'Générer l’aperçu'
-tap_text 'Envoyer la photo à LTX' check
+tap_text 'Envoyer l’image à LTX' check
 tap_text 'Annuler'
 tap_text 'Changer la photo' check
 adb exec-out screencap -p > "$out/photo.png"
@@ -203,15 +275,14 @@ tap_text 'Changer la photo' check
 tap_text 'Revenir à la planche'
 tap_text 'Planche d’animation' check
 adb exec-out screencap -p > "$out/review.png"
-tap_text 'Valider la vidéo'
-tap_text 'Projet LTX de contrôle' check
+tap_text 'Garder cette scène'
 tap_text 'Enregistrer dans la galerie'
 tap_text 'MP4 enregistré dans Films / KARMA' check
 tap_text 'OK'
 adb pull /sdcard/Movies/KARMA/KARMA-ltx-test-ltx-project.mp4 "$out/ltx-gallery.mp4"
 cmp "$out/ltx-fixture-silent.mp4" "$out/ltx-gallery.mp4"
 adb exec-out screencap -p > "$out/video.png"
-tap_text 'Créer une autre vidéo'
+tap_text 'Nouveau projet' scroll
 tap_text 'Choisir une photo' check
 adb shell run-as "$package" test -s files/omni_video/ltx-test-ltx-project.mp4
 if adb shell run-as "$package" test -f "$ltx_project/ltx-draft.mp4"; then
@@ -248,7 +319,7 @@ tap_text 'Décris le mouvement' scroll
 adb shell input text 'The%sastronaut%sraises%shis%sright%sarm%sabove%shis%shead.'
 adb shell input keyevent BACK
 tap_text 'Générer l’aperçu'
-tap_text 'Envoyer la photo à LTX' check
+tap_text 'Envoyer l’image à LTX' check
 tap_text 'Envoyer et générer'
 started=$(date +%s)
 draft=''
@@ -269,7 +340,7 @@ while IFS= read -r pose; do
     test -s "$out/live-$pose"
 done < <(jq -r '.poses[]' "$out/ltx-live-board.json")
 adb exec-out screencap -p > "$out/ltx-live-review.png"
-tap_text 'Valider la vidéo'
+tap_text 'Garder cette scène'
 tap_text 'Enregistrer dans la galerie'
 tap_text 'MP4 enregistré dans Films / KARMA' check
 id=${adir##*/}

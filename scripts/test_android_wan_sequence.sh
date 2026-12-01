@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 out=android-test-result
-package=ai.karma.video.ltx.studio
+package=${KARMA_STUDIO_PACKAGE:-ai.karma.video.ltx.studio}
 adb install "$1"
 adb shell run-as "$package" mkdir -p files/wan_sequence_test
 for index in 0 1 2; do

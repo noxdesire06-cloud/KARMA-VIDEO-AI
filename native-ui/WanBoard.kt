@@ -14,9 +14,29 @@ internal data class WanBoard(
     val endReference: Uri?,
     val prompt: String,
     val poses: List<File>,
-    val isLtx: Boolean = false
+    val isLtx: Boolean = false,
+    val parentProjectId: String? = null,
+    val sceneNumber: Int = 1
 ) {
     val directory: File get() = requireNotNull(poses.first().parentFile)
+
+    val projectId: String get() = parentProjectId ?: directory.name
+
+    private val nextDraft: AtomicFile get() = AtomicFile(File(directory, "next-scene.txt"))
+
+    fun loadNextDraft(): String = runCatching { nextDraft.readFully().decodeToString() }.getOrDefault("")
+
+    fun saveNextDraft(prompt: String) {
+        val file = nextDraft
+        val output = file.startWrite()
+        try {
+            output.write(prompt.toByteArray())
+            file.finishWrite(output)
+        } catch (error: Exception) {
+            file.failWrite(output)
+            throw error
+        }
+    }
 
     val pendingLtxClip: File?
         get() = File(directory, "ltx-draft.mp4").takeIf { isLtx && it.isFile }
@@ -28,6 +48,8 @@ internal data class WanBoard(
             put("prompt", prompt)
             put("poses", JSONArray(poses.map { it.name }))
             put("ltx", isLtx)
+            put("project", parentProjectId)
+            put("scene", sceneNumber)
         }
         val manifest = AtomicFile(File(directory, "board.json"))
         val output = manifest.startWrite()
@@ -54,8 +76,7 @@ internal data class WanBoard(
                         val record = JSONObject(AtomicFile(File(directory, "board.json")).readFully().decodeToString())
                         val filenames = record.getJSONArray("poses")
                         check(filenames.length() == POSE_COUNT)
-                        val edges = mutableListOf<IntArray>()
-                val poses = List(POSE_COUNT) { index ->
+                        val poses = List(POSE_COUNT) { index ->
                             val name = filenames.getString(index)
                             check(name.startsWith("pose-") && name.endsWith(".png") && name == File(name).name)
                             File(directory, name).also { check(it.isFile) }
@@ -65,7 +86,9 @@ internal data class WanBoard(
                             record.optString("endReference").takeIf { it.isNotBlank() }?.let(Uri::parse),
                             record.getString("prompt"),
                             poses,
-                            record.optBoolean("ltx")
+                            record.optBoolean("ltx"),
+                            record.optString("project").takeIf { it.isNotBlank() },
+                            record.optInt("scene", 1)
                         )
                     }.getOrNull()
                 }

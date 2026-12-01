@@ -71,9 +71,9 @@ jobs:
           path: sequence-test
       - uses: actions/download-artifact@v4
         with:
-          name: KARMA-NATIVE-v2.0.22.1
+          name: ${{ contains(github.event.head_commit.message, '[scenes-only]') && 'KARMA-NATIVE-v2.0.24.1' || 'KARMA-NATIVE-v2.0.22.1' }}
           github-token: ${{ github.token }}
-          run-id: 46662986383
+          run-id: ${{ contains(github.event.head_commit.message, '[scenes-only]') && '46711106295' || '46662986383' }}
           path: legacy-apk
       - uses: actions/download-artifact@v4
         with:
@@ -106,8 +106,12 @@ jobs:
             adb shell getprop ro.build.version.release | tr -d '\r' > android-test-result/android-release.txt
             adb shell getprop ro.build.version.sdk | tr -d '\r' > android-test-result/android-api.txt
             grep -Fx '${{ inputs.android_api || '36' }}' android-test-result/android-api.txt
+            export KARMA_STUDIO_PACKAGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging apk/*.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            export KARMA_TEST_SCENES_ONLY=${{ contains(github.event.head_commit.message, '[scenes-only]') }}
             KARMA_TEST_LIVE_LTX=${{ inputs.live_ltx || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ltx-live]')) }} bash scripts/test_android_wan_apk.sh
+            if [[ "$KARMA_TEST_SCENES_ONLY" != true ]]; then
             set -- sequence-test/*.apk; if [ -f "$1" ]; then bash scripts/test_android_wan_sequence.sh "$@"; fi
+            fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

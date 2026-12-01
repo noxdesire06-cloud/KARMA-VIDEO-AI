@@ -23,6 +23,7 @@ concurrency:
 env:
   OMNI_REVISION: b2caa7ca50dfa3f33827f05e2ba251285d36d576
   NDK_VERSION: 28.2.13676358
+  KARMA_STUDIO_SCENES: ${{ !inputs.studio_update }}
   STUDIO_INSTALLED_CERT_SHA256: f92e86fed404e4f398db32ed4a0fb05d324bf4c2e7d55c0794339649cb236300
 jobs:
   build:
@@ -129,7 +130,9 @@ jobs:
             grep -Fxq "Signer #1 certificate SHA-256 digest: $STUDIO_INSTALLED_CERT_SHA256" apk-signer.txt
           fi
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
-          grep -q "package: name='ai.karma.video.ltx.studio'" apk-badging.txt
+          studio_package=ai.karma.video.ltx.studio
+          if [[ "$KARMA_STUDIO_SCENES" == true ]]; then studio_package+=.scenes; fi
+          grep -Fq "package: name='$studio_package'" apk-badging.txt
           grep -q "launchable-activity: name='com.tiggy.qwenimage.MainActivity'" apk-badging.txt
           python3 - <<'PY'
           import zipfile, struct
