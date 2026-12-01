@@ -125,6 +125,46 @@ tap_text 'Paramètres'
 tap_text 'Modèles' scroll
 tap_text 'Importer les fichiers WAN' check
 adb exec-out screencap -p > "$out/models.png"
-tap_text 'Réglages'
+tap_text 'Paramètres'
 tap_text 'Autres outils' check
 adb exec-out screencap -p > "$out/settings.png"
+
+# Use four frames from the genuine WAN fixture to exercise Android project persistence and editing.
+project=files/wan-boards/test-project
+home_dir=$(adb shell run-as "$package" pwd | tr -d '\r')
+adb shell run-as "$package" mkdir -p "$project"
+ffmpeg -v error -y -i fixture/result.webm -frames:v 4 -start_number 0 "$out/pose-%d.png"
+for index in 0 1 2 3; do
+    adb shell "run-as $package sh -c 'cat > $project/pose-$index.png'" < "$out/pose-$index.png"
+done
+manifest() { adb exec-out run-as "$package" cat "$project/board.json"; }
+jq -n --arg ref "file://$home_dir/$project/pose-0.png" \
+    '{reference:$ref,prompt:"Projet de contrôle WAN",poses:["pose-0.png","pose-1.png","pose-2.png","pose-3.png"]}' |
+    adb shell "run-as $package sh -c 'cat > $project/board.json'"
+tap_text 'Mes projets'
+tap_text 'Projet de contrôle WAN' check
+tap_text 'Ouvrir'
+tap_text 'Changer la pose 2' scroll
+if ! tap_text 'karma-photo.png' check; then
+    tap_text 'Show roots'
+    tap_text 'Downloads'
+    adb shell uiautomator dump /sdcard/karma-screen.xml >/dev/null
+    adb exec-out cat /sdcard/karma-screen.xml > "$out/screen.xml"
+    if ! grep -q 'karma-photo.png' "$out/screen.xml" && grep -q 'text="Download"' "$out/screen.xml"; then
+        tap_text 'Download'
+    fi
+fi
+tap_text 'karma-photo.png'
+for attempt in {1..15}; do
+    if manifest | jq -e '.poses[1] != "pose-1.png"' >/dev/null; then break; fi
+    sleep 1
+done
+manifest | tee "$out/project-after-edit.json" | jq -e '
+    .poses[0] == "pose-0.png" and (.poses[1] | startswith("pose-1-")) and
+    .poses[2] == "pose-2.png" and .poses[3] == "pose-3.png"'
+adb shell am force-stop "$package"
+adb shell am start -W -n "$activity"
+tap_text 'Mes projets'
+tap_text 'Projet de contrôle WAN' check
+tap_text 'Ouvrir'
+tap_text 'Planche d’animation' scroll
