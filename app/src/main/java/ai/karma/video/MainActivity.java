@@ -8,7 +8,7 @@ public class MainActivity extends Activity {
  private void showLocalImage(){
   if(imageBusy){Toast.makeText(this,"Génération en cours",Toast.LENGTH_SHORT).show();return;}
   String error=LocalImageEngine.readiness(this);
-  if(!error.isEmpty()){new AlertDialog.Builder(this).setTitle("Moteur SD1.5").setMessage(error).setPositiveButton("OK",null).show();return;}
+  if(!error.isEmpty()){new AlertDialog.Builder(this).setTitle("Moteur SD1.5").setMessage(error+"\n"+Sd15AutoProvision.status()).setNegativeButton("Fermer",null).setPositiveButton("Installer les modèles",(d,w)->{Sd15AutoProvision.start(getApplicationContext());Toast.makeText(this,Sd15AutoProvision.status(),Toast.LENGTH_LONG).show();}).show();return;}
   EditText prompt=new EditText(this);prompt.setHint("Décris ton image");
   new AlertDialog.Builder(this).setTitle("Créer une image hors ligne").setView(prompt).setNegativeButton("Annuler",null).setPositiveButton("Générer",(d,w)->{
    String description=prompt.getText().toString().trim();if(description.isEmpty())return;
