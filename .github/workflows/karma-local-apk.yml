@@ -36,6 +36,16 @@ jobs:
             readelf -h "native-libs/$lib" | grep -q AArch64
             cp "native-libs/$lib" app/src/main/jniLibs/arm64-v8a/
           done
+      - name: Synchronize and validate studio assets
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets
+          cp -a docs/web/. app/src/main/assets/
+          for f in index.html studio.mjs creative-assistant.mjs forge.mjs engine-router.mjs; do
+            cmp "docs/web/$f" "app/src/main/assets/$f"
+          done
+          for f in docs/web/*.mjs; do node --check "$f"; done
+          node --test docs/web/engine-router.test.mjs
       - name: Build Android APK
         run: gradle :app:assembleDebug --no-daemon
       - name: Verify APK contains actual native libraries
@@ -46,6 +56,9 @@ jobs:
             unzip -p "$apk" "lib/arm64-v8a/$lib" > "/tmp/$lib"
             test -s "/tmp/$lib"
             readelf -h "/tmp/$lib" | grep -q AArch64
+          done
+          for f in index.html studio.mjs creative-assistant.mjs forge.mjs engine-router.mjs; do
+            unzip -p "$apk" "assets/$f" | cmp - "docs/web/$f"
           done
           cp "$apk" "KARMA-LOCAL-HYBRID-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.apk"
       - uses: actions/upload-artifact@v4
