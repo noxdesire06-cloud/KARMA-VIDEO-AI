@@ -64,6 +64,12 @@ vae=(--taesd "$models/taew2_2.safetensors")
 if [[ -n ${WAN_FULL_VAE_FILE:-} ]]; then
     vae=(--vae "$(realpath "$WAN_FULL_VAE_FILE")")
 fi
+sampling=(--sampling-method euler --flow-shift 5)
+if [[ ${WAN_TURBO_ORIGINAL_SCHEDULE:-0} == 1 ]]; then
+    # Warp the four training timesteps (1000/750/500/250) with the model's shift of 8.
+    # The flow LCM sampler re-adds noise between evaluations, as in the original pipeline.
+    sampling=(--sampling-method lcm --flow-shift 8 --sigmas 1,0.96,0.888888889,0.727272727,0)
+fi
 # Run inference as the current user in an isolated network namespace.
 sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     -f 'elapsed_seconds=%e\npeak_rss_kib=%M' -o "$output/runtime.txt" \
@@ -72,7 +78,7 @@ sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     --t5xxl "$models/umt5-xxl-encoder-Q3_K_S.gguf" \
     "${vae[@]}" --backend cpu --params-backend disk --vae-tiling \
     -t 4 -W "$width" -H "$height" --video-frames "$frames" --fps "$fps" --steps "$steps" --seed "${WAN_SEED:-42}" \
-    --cfg-scale 1 --sampling-method euler --flow-shift 5 \
+    --cfg-scale 1 "${sampling[@]}" \
     -i "$output/reference.png" "${end_image[@]}" -p "${WAN_PROMPT:-A colorful scene with distinct moving shapes.}" \
     -o "$output/result.webm" 2>&1 | tee "$output/wan.log"
 ffprobe -v error -select_streams v:0 -count_frames \

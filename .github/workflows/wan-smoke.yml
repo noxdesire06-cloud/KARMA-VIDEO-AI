@@ -2,10 +2,11 @@ name: WAN offline smoke
 on:
   workflow_dispatch:
     inputs:
-      full_board:
-        description: Render the complete approved four-pose board instead of the decoder diagnostic
-        type: boolean
-        default: false
+      check:
+        description: Select the WAN quality check
+        type: choice
+        options: [turbo, decoder, full-board]
+        default: turbo
       quality_profiles:
         description: Benchmark full-quality 17 and 33 frame profiles
         type: boolean
@@ -17,7 +18,7 @@ on:
       - "scripts/test_wan_offline.sh"
       - "scripts/test_wan_board.sh"
 concurrency:
-  group: karma-wan-smoke
+  group: karma-wan-smoke-${{ github.ref_name == 'karma-consolidation-p0' && github.sha || github.ref_name }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -81,8 +82,13 @@ jobs:
       - name: Measure the 33-frame Detailed profile
         if: inputs.quality_profiles
         run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/detail detail
+      - name: Use the model's training schedule and stochastic sampler
+        if: github.ref_name == 'karma-consolidation-p0' && (github.event_name == 'push' || inputs.check == 'turbo')
+        run: |
+          WAN_TURBO_ORIGINAL_SCHEDULE=1 WAN_BOARD_PREVIEW_ONLY=1 \
+            bash scripts/test_wan_board.sh wan-build/bin/sd-cli wan-models wan-result
       - name: Compare the full WAN VAE on the same reference photo
-        if: github.ref_name == 'karma-consolidation-p0' && !inputs.full_board
+        if: github.ref_name == 'karma-consolidation-p0' && inputs.check == 'decoder'
         run: |
           set -euo pipefail
           decoder="$PWD/wan-models/Wan2.2_VAE.safetensors"
@@ -92,7 +98,7 @@ jobs:
           WAN_FULL_VAE_FILE="$decoder" WAN_BOARD_PREVIEW_ONLY=1 \
             bash scripts/test_wan_board.sh wan-build/bin/sd-cli wan-models wan-result
       - name: Validate a four-pose board and its 24 FPS render
-        if: github.ref_name == 'karma-consolidation-p0' && inputs.full_board
+        if: github.ref_name == 'karma-consolidation-p0' && inputs.check == 'full-board'
         run: bash scripts/test_wan_board.sh wan-build/bin/sd-cli wan-models wan-result
       - name: Animate a real portrait with three linked WAN segments
         if: ${{ github.ref_name != 'karma-consolidation-p0' && !inputs.quality_profiles }}
