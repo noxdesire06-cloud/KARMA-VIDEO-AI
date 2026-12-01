@@ -1,5 +1,11 @@
 name: Android APK offline smoke
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-smoke.yml'
+      - 'scripts/test_android_wan_apk.sh'
+      - 'scripts/test_android_wan_sequence.sh'
   workflow_run:
     workflows: ["KARMA Native Core"]
     types: [completed]
@@ -49,7 +55,6 @@ jobs:
           run-id: 46354100948
           path: fixture
       - uses: actions/download-artifact@v4
-        if: github.event_name == 'workflow_run'
         with:
           pattern: KARMA-SEQTEST-*
           github-token: ${{ github.token }}

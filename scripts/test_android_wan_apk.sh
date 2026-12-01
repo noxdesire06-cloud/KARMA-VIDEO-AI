@@ -89,6 +89,11 @@ adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:
 tap_text 'Choisir une photo'
 tap_text 'Show roots'
 tap_text 'Downloads'
+adb shell uiautomator dump /sdcard/karma-screen.xml >/dev/null
+adb exec-out cat /sdcard/karma-screen.xml > "$out/screen.xml"
+if ! grep -q 'karma-photo.png' "$out/screen.xml" && grep -q 'text="Download"' "$out/screen.xml"; then
+    tap_text 'Download'
+fi
 tap_text 'karma-photo.png'
 tap_text 'Changer la photo' check
 tap_text 'Installer le moteur local' check
