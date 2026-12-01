@@ -288,7 +288,12 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
                 val label = "Segment ${index + 1}/${WanSequence.SEGMENTS}"
                 val span = 0.94f / WanSequence.SEGMENTS
                 onUpdate(EngineUpdate(index * span, label))
-                if (segment.isFile && segment.length() >= 1024L) continue
+                val frames = if (index == segments.lastIndex) WanSequence.FINAL_SEGMENT_FRAMES else WanSequence.SEGMENT_FRAMES
+                if (WanSequence.isComplete(segment, frames, needsOverlap = index > 0)) continue
+                // Later clips depend on this frame. Discard them now in case rendering is interrupted again.
+                for (stale in segments.subList(index + 1, segments.size)) {
+                    if (stale.exists()) check(stale.delete()) { "Impossible de nettoyer un raccord WAN obsolète." }
+                }
                 if (segment.exists()) check(segment.delete()) { "Impossible de nettoyer le segment incomplet." }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val thermal = context.getSystemService(PowerManager::class.java)?.currentThermalStatus
@@ -307,12 +312,15 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
                         options.copy(
                             output = pending,
                             initImage = firstFrame,
-                            frames = if (index == segments.lastIndex) WanSequence.FINAL_SEGMENT_FRAMES else WanSequence.SEGMENT_FRAMES,
+                            frames = frames,
                             seed = settings.seed xor index.toLong()
                         ),
                         "$videoId-$index"
                     ) { update ->
-                        onUpdate(update.copy(progress = (index + (update.progress ?: 0f)) * span, stage = label))
+                        onUpdate(update.copy(progress = update.progress?.let { (index + it) * span }, stage = label))
+                    }
+                    check(WanSequence.isComplete(pending, frames, needsOverlap = index > 0)) {
+                        "WAN n’a pas produit un segment complet. Réessaie avec les mêmes réglages pour reprendre."
                     }
                     check(!segment.exists() && pending.renameTo(segment)) { "Impossible de garder le segment terminé." }
                     // The bound native service shuts down 250 ms after releasing its client.

@@ -17,6 +17,35 @@ internal object WanSequence {
     const val SEGMENTS = 3
     internal val framesPerSegment = listOf(29, 28, 23)
 
+    fun isComplete(segment: File, expectedFrames: Int, needsOverlap: Boolean): Boolean {
+        if (!segment.isFile) return false
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(segment.absolutePath)
+            val track = vp8Track(extractor)
+            if (track == null) return false
+            extractor.selectTrack(track)
+            var frame = 0
+            while (extractor.sampleTrackIndex >= 0) {
+                if (frame >= expectedFrames || extractor.sampleSize !in 1..8_388_608L) return false
+                if ((frame == 0 || (frame == 1 && needsOverlap)) &&
+                    extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC == 0) return false
+                frame++
+                extractor.advance()
+            }
+            frame == expectedFrames
+        } catch (_: Exception) {
+            false
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun vp8Track(extractor: MediaExtractor): Int? =
+        (0 until extractor.trackCount).firstOrNull {
+            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_VP8
+        }
+
     fun saveLastFrame(video: File, target: File) {
         val retriever = MediaMetadataRetriever()
         val bitmap = try {
@@ -53,9 +82,7 @@ internal object WanSequence {
                 val extractor = MediaExtractor()
                 try {
                     extractor.setDataSource(segment.absolutePath)
-                    val track = (0 until extractor.trackCount).firstOrNull {
-                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_VP8
-                    } ?: error("Segment WAN sans piste VP8.")
+                    val track = vp8Track(extractor) ?: error("Segment WAN sans piste VP8.")
                     val format = extractor.getTrackFormat(track)
                     val segmentWidth = format.getInteger(MediaFormat.KEY_WIDTH)
                     val segmentHeight = format.getInteger(MediaFormat.KEY_HEIGHT)

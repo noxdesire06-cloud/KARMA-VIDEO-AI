@@ -77,7 +77,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(StudioTab.Create) }
     var profile by rememberSaveable { mutableStateOf(KarmaVideoProfile.Preview) }
-    var fiveSeconds by rememberSaveable { mutableStateOf(false) }
+    var fiveSeconds by rememberSaveable { mutableStateOf(true) }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
@@ -276,6 +276,7 @@ private fun CreatePage(
     val task = state.videoTask
     val allowEdit = !task.running
     val context = LocalContext.current
+    var showVideoSettings by rememberSaveable { mutableStateOf(false) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.setVideoInputImage(uri)
     }
@@ -325,30 +326,37 @@ private fun CreatePage(
         )
     }
     Panel {
-        Text("Qualité et durée", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            KarmaVideoProfile.entries.forEach { option ->
-                FilterChip(
-                    selected = profile == option, onClick = { onProfile(option) },
-                    enabled = allowEdit,
-                    label = { Text(option.displayLabel(fiveSeconds), maxLines = 1) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !fiveSeconds, enabled = allowEdit,
-                onClick = { onFiveSeconds(false) }, label = { Text("Court") })
-            FilterChip(selected = fiveSeconds, enabled = allowEdit,
-                onClick = { onFiveSeconds(true) }, label = { Text("5 secondes") })
-        }
         val frames = if (fiveSeconds) 80 else profile.frames
-        Text("${profile.width} × ${profile.height} · $frames images · 16 i/s",
-            color = StudioColors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        if (fiveSeconds) Text("Rapide réduit le temps de calcul. Standard et Détaillé visent une image plus précise.",
-            style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
-        if (!fiveSeconds && profile == KarmaVideoProfile.Preview) {
-            Text("Vérifie le mouvement avec un essai très court.", style = MaterialTheme.typography.bodySmall)
+        val duration = if (fiveSeconds) "5 secondes" else "$frames images"
+        Text("${profile.displayLabel(fiveSeconds)} · $duration · Sur le téléphone",
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        TextButton(onClick = { showVideoSettings = !showVideoSettings }, enabled = allowEdit) {
+            Text(if (showVideoSettings) "Masquer les réglages vidéo" else "Réglages vidéo")
+        }
+        if (showVideoSettings) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                KarmaVideoProfile.entries.forEach { option ->
+                    FilterChip(
+                        selected = profile == option, onClick = { onProfile(option) },
+                        enabled = allowEdit,
+                        label = { Text(option.displayLabel(fiveSeconds), maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !fiveSeconds, enabled = allowEdit,
+                    onClick = { onFiveSeconds(false) }, label = { Text("Court") })
+                FilterChip(selected = fiveSeconds, enabled = allowEdit,
+                    onClick = { onFiveSeconds(true) }, label = { Text("5 secondes") })
+            }
+            Text("${profile.width} × ${profile.height} · $frames images · 16 i/s",
+                color = StudioColors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (fiveSeconds) Text("Rapide réduit le temps de calcul. Standard et Détaillé visent une image plus précise.",
+                style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
+            if (!fiveSeconds && profile == KarmaVideoProfile.Preview) {
+                Text("Vérifie le mouvement avec un essai très court.", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
     if (!task.running && task.error != null) {

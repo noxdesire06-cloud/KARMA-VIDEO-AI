@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +17,9 @@ class WanSequenceAndroidTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val folder = File(context.filesDir, "wan_sequence_test")
         val segments = (0 until WanSequence.SEGMENTS).map { File(folder, "segment-$it.webm") }
+        assertTrue(WanSequence.isComplete(segments.first(), WanSequence.SEGMENT_FRAMES, needsOverlap = false))
+        assertTrue(WanSequence.isComplete(segments.last(), WanSequence.FINAL_SEGMENT_FRAMES, needsOverlap = true))
+        assertFalse(WanSequence.isComplete(segments.last(), WanSequence.SEGMENT_FRAMES, needsOverlap = true))
         val last = File(folder, "last-frame.png")
         WanSequence.saveLastFrame(segments.first(), last)
         assertTrue(last.length() > 1024)
