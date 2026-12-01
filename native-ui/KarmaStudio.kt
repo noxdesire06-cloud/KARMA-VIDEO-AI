@@ -453,8 +453,10 @@ private fun CreatePage(
         }
     }
     if (!task.running && task.error != null) {
-        Text("Action interrompue.", color = StudioColors.error)
-        TextButton(onClick = { onMessage(task.error) }) { Text("Voir l’erreur") }
+        Text(task.error.take(240), color = StudioColors.error)
+        if (task.error.length > 240) {
+            TextButton(onClick = { onMessage(task.error) }) { Text("Voir l’erreur") }
+        }
     }
 }
 

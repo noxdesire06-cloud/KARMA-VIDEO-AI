@@ -189,7 +189,8 @@ adb shell run-as "$package" mkdir -p "$ltx_project"
 for index in 0 1 2 3; do
     adb shell "run-as $package sh -c 'cat > $ltx_project/pose-$index.png'" < "$out/pose-$index.png"
 done
-adb shell "run-as $package sh -c 'cat > $ltx_project/ltx-draft.mp4'" < ltx-fixture/ltx-android-live.mp4
+ffmpeg -v error -y -i ltx-fixture/ltx-android-live.mp4 -an -c:v copy "$out/ltx-fixture-silent.mp4"
+adb shell "run-as $package sh -c 'cat > $ltx_project/ltx-draft.mp4'" < "$out/ltx-fixture-silent.mp4"
 jq -n --arg ref "file://$home_dir/$ltx_project/pose-0.png" \
     '{reference:$ref,prompt:"Projet LTX de contrôle",ltx:true,poses:["pose-0.png","pose-1.png","pose-2.png","pose-3.png"]}' |
     adb shell "run-as $package sh -c 'cat > $ltx_project/board.json'"
@@ -208,7 +209,7 @@ tap_text 'Enregistrer dans la galerie'
 tap_text 'MP4 enregistré dans Films / KARMA' check
 tap_text 'OK'
 adb pull /sdcard/Movies/KARMA/KARMA-ltx-test-ltx-project.mp4 "$out/ltx-gallery.mp4"
-cmp ltx-fixture/ltx-android-live.mp4 "$out/ltx-gallery.mp4"
+cmp "$out/ltx-fixture-silent.mp4" "$out/ltx-gallery.mp4"
 adb exec-out screencap -p > "$out/video.png"
 tap_text 'Créer une autre vidéo'
 tap_text 'Choisir une photo' check

@@ -493,7 +493,9 @@ edit(vm, '    fun startVideoGeneration() = startVideoGeneration(false)', '''    
                     updateTask(TaskDomain.Video, id) { it.copy(status = stage) }
                 }
                 val operation = currentCoroutineContext()
-                val poses = WanBoard.extract(clip, directory, frames, 24) { operation.ensureActive() }
+                val poses = WanBoard.extract(clip, directory, frames, 24, requireVisibleMotion = true) {
+                    operation.ensureActive()
+                }
                 operation.ensureActive()
                 val board = WanBoard(reference, null, current.prompt, poses, isLtx = true)
                 board.save()

@@ -1,7 +1,9 @@
 package com.tiggy.qwenimage.engine
 
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.os.SystemClock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -11,6 +13,8 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import kotlin.random.Random
 import java.util.UUID
 
 /** Public Gradio Space. This integration uses only its included anonymous ZeroGPU quota. */
@@ -41,7 +45,10 @@ internal object LtxPreview {
         check(path.startsWith("/tmp/gradio/")) { "LTX a renvoyé un reçu de photo invalide." }
         operation.ensureActive()
         val image = JSONObject().put("path", path).put("meta", JSONObject().put("_type", "gradio.FileData"))
-        val data = JSONArray().put(image).put(prompt).put(3).put(false).put(42).put(false).put(768).put(512)
+        val direction = "Visible physical action: $prompt. Show the movement clearly in distinct poses. " +
+            "Locked camera, preserve the subject and setting. Silent scene. No dialogue, narration, captions or on-screen text."
+        val seed = Random.nextInt(Int.MAX_VALUE)
+        val data = JSONArray().put(image).put(direction).put(3).put(false).put(seed).put(false).put(768).put(512)
         val payload = JSONObject().put("data", data).toString().toByteArray()
         val id = response("call/generate_video", "application/json") { connection ->
             connection.setFixedLengthStreamingMode(payload.size)
@@ -77,24 +84,30 @@ internal object LtxPreview {
             video.port == -1 && video.path.startsWith("/gradio_api/file=/tmp/gradio/") &&
             video.path.endsWith(".mp4")) { "LTX a renvoyé un lien vidéo invalide." }
         status("Téléchargement de l’aperçu")
-        request(video) { connection ->
-            verifyStatus(connection)
-            connection.inputStream.use { input ->
-                clip.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var size = 0L
-                    while (true) {
-                        operation.ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        size += count
-                        check(size <= MAX_CLIP_BYTES) { "La vidéo dépasse la taille maximale." }
-                        output.write(buffer, 0, count)
+        val raw = File(clip.parentFile, "ltx-download.tmp")
+        try {
+            request(video) { connection ->
+                verifyStatus(connection)
+                connection.inputStream.use { input ->
+                    raw.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var size = 0L
+                        while (true) {
+                            operation.ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            size += count
+                            check(size <= MAX_CLIP_BYTES) { "La vidéo dépasse la taille maximale." }
+                            output.write(buffer, 0, count)
+                        }
                     }
                 }
             }
+            status("Préparation de l’aperçu sans son")
+            return writeSilentVideo(raw, clip) { operation.ensureActive() }
+        } finally {
+            raw.delete()
         }
-        return countFrames(clip) { operation.ensureActive() }
     }
 
     private fun <T> response(
@@ -134,10 +147,10 @@ internal object LtxPreview {
         }
     }
 
-    private fun countFrames(file: File, checkActive: () -> Unit): Int {
+    internal fun writeSilentVideo(source: File, output: File, checkActive: () -> Unit): Int {
         val extractor = MediaExtractor()
         try {
-            extractor.setDataSource(file.absolutePath)
+            extractor.setDataSource(source.absolutePath)
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_AVC
             } ?: error("LTX a renvoyé une vidéo illisible.")
@@ -145,14 +158,34 @@ internal object LtxPreview {
             check(format.getInteger(MediaFormat.KEY_WIDTH) == 512 &&
                 format.getInteger(MediaFormat.KEY_HEIGHT) == 768) { "Format vidéo LTX inattendu." }
             extractor.selectTrack(track)
-            var count = 0
-            while (extractor.sampleTrackIndex >= 0) {
-                checkActive()
-                count++
-                extractor.advance()
+            val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            try {
+                val target = muxer.addTrack(format)
+                muxer.start()
+                var count = 0
+                var buffer = ByteBuffer.allocateDirect(256 * 1024)
+                val info = MediaCodec.BufferInfo()
+                while (extractor.sampleTrackIndex >= 0) {
+                    checkActive()
+                    val size = extractor.sampleSize
+                    check(size in 1..8_388_608L && count < 73) { "Le fichier vidéo LTX est invalide." }
+                    if (size > buffer.capacity()) buffer = ByteBuffer.allocateDirect(size.toInt())
+                    buffer.clear()
+                    val length = extractor.readSampleData(buffer, 0)
+                    check(length.toLong() == size) { "Lecture du fichier vidéo interrompue." }
+                    info.set(0, length, extractor.sampleTime,
+                        if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                            MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    muxer.writeSampleData(target, buffer, info)
+                    count++
+                    extractor.advance()
+                }
+                check(count == 73) { "Le clip LTX de trois secondes est incomplet." }
+                muxer.stop()
+                return count
+            } finally {
+                muxer.release()
             }
-            check(count == 73) { "Le clip LTX de trois secondes est incomplet." }
-            return count
         } finally {
             extractor.release()
         }

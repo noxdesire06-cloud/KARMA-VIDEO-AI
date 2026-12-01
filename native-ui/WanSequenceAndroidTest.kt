@@ -30,4 +30,20 @@ class WanSequenceAndroidTest {
         runBlocking { MediaExportBridge.exportWebmToMp4(context, stitched, result) }
         assertTrue(result.length() > 1024)
     }
+
+    @Test
+    fun keepsMovingVideoSilentAndRejectsAnAlmostStillLtxClip() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val folder = File(context.filesDir, "wan_sequence_test")
+        val clean = File(folder, "ltx-silent.mp4")
+        assertEquals(73, LtxPreview.writeSilentVideo(File(folder, "ltx-moving.mp4"), clean) {})
+        val poses = WanBoard.extract(clean, File(folder, "ltx-moving-poses"), 73, 24, requireVisibleMotion = true) {}
+        assertEquals(WanBoard.POSE_COUNT, poses.size)
+        val rejection = runCatching {
+            WanBoard.extract(
+                File(folder, "ltx-weak.mp4"), File(folder, "ltx-weak-poses"), 73, 24, requireVisibleMotion = true
+            ) {}
+        }.exceptionOrNull()
+        assertTrue(rejection?.message?.contains("trop peu de mouvement") == true)
+    }
 }
