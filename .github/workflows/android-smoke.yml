@@ -95,18 +95,22 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
         with:
-          api-level: 35
+          api-level: ${{ inputs.android_api || '36' }}
           arch: x86_64
           target: google_apis
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 4
           disable-animations: true
           script: |
+            mkdir -p android-test-result
+            adb shell getprop ro.build.version.release | tr -d '\r' > android-test-result/android-release.txt
+            adb shell getprop ro.build.version.sdk | tr -d '\r' > android-test-result/android-api.txt
+            grep -Fx '${{ inputs.android_api || '36' }}' android-test-result/android-api.txt
             KARMA_TEST_LIVE_LTX=${{ inputs.live_ltx || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ltx-live]')) }} bash scripts/test_android_wan_apk.sh
             set -- sequence-test/*.apk; if [ -f "$1" ]; then bash scripts/test_android_wan_sequence.sh "$@"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-offline-smoke-${{ github.run_number }}.${{ github.run_attempt }}
+          name: android-smoke-api${{ inputs.android_api || '36' }}-${{ github.run_number }}.${{ github.run_attempt }}
           path: android-test-result/
           if-no-files-found: ignore
