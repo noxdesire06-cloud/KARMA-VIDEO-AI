@@ -3,6 +3,18 @@ const MODEL = 'agnes-video-2.5-flash';
 const API = '/api/agnes/';
 const encoder = new TextEncoder();
 const jobId = /^[a-zA-Z0-9_-]{1,160}$/;
+const jpegPrefix = 'data:image/jpeg;base64,';
+
+function firstFrame(value) {
+  if (typeof value !== 'string') return;
+  if (value.startsWith(jpegPrefix) && value.length <= 2_000_000) {
+    const encoded = value.slice(jpegPrefix.length);
+    if (encoded.startsWith('/9j/') && encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      return value;
+    }
+  }
+  if (value.length <= 4000) return httpsUrl(value);
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -60,6 +72,12 @@ async function agnes(path, credential, payload) {
   }
   if (!response.ok) {
     const status = response.status;
+    if (path === '/v1/videos' && status === 503) {
+      const failure = await response.json().catch(() => null);
+      if ((failure?.error?.code ?? failure?.code) === 'video_queue_full') {
+        throw new HttpError(503, 'La file vidéo Flash d’Agnès est pleine. Réessaie dans quelques minutes.');
+      }
+    }
     throw new HttpError(status >= 400 && status < 500 ? status : 502, `Agnès a répondu HTTP ${status}.`);
   }
   try {
@@ -79,7 +97,8 @@ async function body(request, requestUrl) {
   // Enforce the limit on the stream, including when Content-Length is absent.
   const reader = request.body?.getReader();
   if (!reader) throw new HttpError(400, 'Requête JSON manquante.');
-  const bytes = new Uint8Array(16_384);
+  const limit = requestUrl.pathname === API + 'videos' ? 2_050_000 : 16_384;
+  const bytes = new Uint8Array(limit);
   let length = 0;
   try {
     while (true) {
@@ -87,7 +106,7 @@ async function body(request, requestUrl) {
       if (done) break;
       if (length + value.byteLength > bytes.byteLength) {
         await reader.cancel();
-        throw new HttpError(413, 'Description ou URL trop longue.');
+        throw new HttpError(413, 'Photo ou description trop volumineuse.');
       }
       bytes.set(value, length);
       length += value.byteLength;
@@ -152,9 +171,9 @@ async function relay(request, env, url) {
   const input = await body(request, url);
   if (endpoint === 'videos') {
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
-    const photo = typeof input.first_frame === 'string' ? httpsUrl(input.first_frame) : undefined;
-    if (!prompt || prompt.length > 4000 || !photo || photo.length > 4000) {
-      throw new HttpError(400, 'Ajoute une description et l’URL HTTPS de la photo autorisée.');
+    const photo = firstFrame(input.first_frame);
+    if (!prompt || prompt.length > 4000 || !photo) {
+      throw new HttpError(400, 'Ajoute une description et une photo JPEG valide.');
     }
     const accepted = await agnes('/v1/videos', credential, {
       model: MODEL, mode: 'keyframe', seconds: '5', size: '720P', n: 1, prompt, first_frame: photo,
