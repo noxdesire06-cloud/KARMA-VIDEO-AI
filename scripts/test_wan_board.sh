@@ -28,6 +28,10 @@ for index in 1 2 3; do
 done
 test "$(sha256sum "$output"/pose-*.png | cut -d ' ' -f1 | sort -u | wc -l)" = 4
 
+if [[ ${WAN_BOARD_PREVIEW_ONLY:-0} == 1 ]]; then
+    exit 0
+fi
+
 for index in 0 1 2; do
     WAN_REFERENCE_FILE="$output/pose-$index.png" WAN_END_FILE="$output/pose-$((index+1)).png" \
         WAN_SEED=$((42 ^ index)) bash scripts/test_wan_offline.sh render \

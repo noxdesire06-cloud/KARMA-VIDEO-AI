@@ -60,13 +60,17 @@ end_image=()
 if [[ -n ${WAN_END_FILE:-} ]]; then
     end_image=(--end-img "$(realpath "$WAN_END_FILE")")
 fi
+vae=(--taesd "$models/taew2_2.safetensors")
+if [[ -n ${WAN_FULL_VAE_FILE:-} ]]; then
+    vae=(--vae "$(realpath "$WAN_FULL_VAE_FILE")")
+fi
 # Run inference as the current user in an isolated network namespace.
 sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     -f 'elapsed_seconds=%e\npeak_rss_kib=%M' -o "$output/runtime.txt" \
     "$cli" -M vid_gen \
     --diffusion-model "$models/Wan2_2-TI2V-5B-Turbo-Q4_0.gguf" \
     --t5xxl "$models/umt5-xxl-encoder-Q3_K_S.gguf" \
-    --taesd "$models/taew2_2.safetensors" --backend cpu --params-backend disk --vae-tiling \
+    "${vae[@]}" --backend cpu --params-backend disk --vae-tiling \
     -t 4 -W "$width" -H "$height" --video-frames "$frames" --fps "$fps" --steps "$steps" --seed "${WAN_SEED:-42}" \
     --cfg-scale 1 --sampling-method euler --flow-shift 5 \
     -i "$output/reference.png" "${end_image[@]}" -p "${WAN_PROMPT:-A colorful scene with distinct moving shapes.}" \

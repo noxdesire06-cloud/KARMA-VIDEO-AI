@@ -2,6 +2,10 @@ name: WAN offline smoke
 on:
   workflow_dispatch:
     inputs:
+      full_board:
+        description: Render the complete approved four-pose board instead of the decoder diagnostic
+        type: boolean
+        default: false
       quality_profiles:
         description: Benchmark full-quality 17 and 33 frame profiles
         type: boolean
@@ -77,8 +81,18 @@ jobs:
       - name: Measure the 33-frame Detailed profile
         if: inputs.quality_profiles
         run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/detail detail
+      - name: Compare the full WAN VAE on the same reference photo
+        if: github.ref_name == 'karma-consolidation-p0' && !inputs.full_board
+        run: |
+          set -euo pipefail
+          decoder="$PWD/wan-models/Wan2.2_VAE.safetensors"
+          curl -fsSL --retry 2 --connect-timeout 15 --max-time 240 \
+            'https://huggingface.co/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/df2d8b2/VAE/Wan2.2_VAE.safetensors' -o "$decoder"
+          echo "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156  $decoder" | sha256sum -c
+          WAN_FULL_VAE_FILE="$decoder" WAN_BOARD_PREVIEW_ONLY=1 \
+            bash scripts/test_wan_board.sh wan-build/bin/sd-cli wan-models wan-result
       - name: Validate a four-pose board and its 24 FPS render
-        if: github.ref_name == 'karma-consolidation-p0'
+        if: github.ref_name == 'karma-consolidation-p0' && inputs.full_board
         run: bash scripts/test_wan_board.sh wan-build/bin/sd-cli wan-models wan-result
       - name: Animate a real portrait with three linked WAN segments
         if: ${{ github.ref_name != 'karma-consolidation-p0' && !inputs.quality_profiles }}
