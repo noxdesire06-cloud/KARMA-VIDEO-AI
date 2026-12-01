@@ -71,7 +71,11 @@ async function agnesRequest(route, data) {
   };
   const response = await fetch('./api/agnes/' + route, { ...options, cache: 'no-store', signal: AbortSignal.timeout(48_000) });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Demande Agnès impossible.');
+  if (!response.ok) {
+    const error = new Error(result.error || 'Demande Agnès impossible.');
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -96,9 +100,16 @@ async function runAgnes(project, key) {
     catch { return report('Agnès demande une adresse HTTPS accessible pour la photo.'); }
     localStorage.setItem(key, JSON.stringify({ state: 'submitting' }));
     report('Envoi du rendu à Agnès…');
-    const accepted = await agnesRequest('videos', {
-      first_frame, prompt: description + ' Conserve le visage, la coiffure et les vêtements.'
-    });
+    let accepted;
+    try {
+      accepted = await agnesRequest('videos', {
+        first_frame, prompt: description + ' Conserve le visage, la coiffure et les vêtements.'
+      });
+    } catch (error) {
+      if (error.status !== 429) throw error;
+      localStorage.removeItem(key);
+      return report('Limite Agnès atteinte. Attends au moins une minute avant de réessayer.');
+    }
     if (typeof accepted.receipt !== 'string' || !accepted.receipt) throw new Error('Reçu manquant. Vérifie les tâches dans Agnès.');
     task = { receipt: accepted.receipt, filename: 'KARMA-Agnès-' + Date.now() + '.mp4' };
     localStorage.setItem(key, JSON.stringify(task));
