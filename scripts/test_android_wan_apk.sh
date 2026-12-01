@@ -245,7 +245,7 @@ if ! tap_text 'karma-cooper.jpg' check; then
 fi
 tap_text 'karma-cooper.jpg'
 tap_text 'Décris le mouvement' scroll
-adb shell input text 'Full-length%sstatic%scamera%sshot.%sThe%sastronaut%stakes%sa%sstep%sforward%sand%swaves%swith%shis%sright%shand.%sHis%sface,%ssilver%sspacesuit%sand%syellow%sbackground%sstay%sthe%ssame.'
+adb shell input text 'The%sastronaut%slifts%shis%sright%sarm%sclear%sabove%shis%shead%sin%sone%sbroad%swave.%sHis%selbow%sbends%sand%shis%shand%sswings%sside%sto%sside.%sShow%sthe%sentire%sbody.'
 adb shell input keyevent BACK
 tap_text 'Générer l’aperçu'
 tap_text 'Envoyer la photo à LTX' check
@@ -260,13 +260,25 @@ done
 [[ -n "$draft" ]]
 adb shell run-as "$package" test -f "${draft%/*}/board.json"
 echo "android_live_ready_seconds=$(( $(date +%s) - started ))" | tee "$out/ltx-live-timing.txt"
+tap_text 'Planche d’animation' check
+adir=${draft%/*}
+adb exec-out run-as "$package" cat "$adir/board.json" > "$out/ltx-live-board.json"
+jq -e '.ltx == true and (.poses | length) == 4' "$out/ltx-live-board.json"
+while IFS= read -r pose; do
+    adb exec-out run-as "$package" cat "$adir/$pose" > "$out/live-$pose"
+    test -s "$out/live-$pose"
+done < <(jq -r '.poses[]' "$out/ltx-live-board.json")
+adb exec-out screencap -p > "$out/ltx-live-review.png"
 tap_text 'Valider la vidéo'
-tap_text 'Enregistrer dans la galerie' check
-id=${draft%/*}
-id=${id##*/}
-adb exec-out run-as "$package" cat "files/omni_video/ltx-$id.mp4" > "$out/ltx-android-live.mp4"
-ffprobe -v error -select_streams v:0 -count_frames \
-    -show_entries stream=codec_name,width,height,avg_frame_rate,nb_read_frames -of json "$out/ltx-android-live.mp4" |
+tap_text 'Enregistrer dans la galerie'
+tap_text 'MP4 enregistré dans Films / KARMA' check
+id=${adir##*/}
+adb pull "/sdcard/Movies/KARMA/KARMA-ltx-$id.mp4" "$out/ltx-android-live.mp4"
+adb exec-out run-as "$package" cat "files/omni_video/ltx-$id.mp4" > "$out/ltx-project.mp4"
+cmp "$out/ltx-android-live.mp4" "$out/ltx-project.mp4"
+ffprobe -v error -count_frames \
+    -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate,nb_read_frames -of json "$out/ltx-android-live.mp4" |
     tee "$out/ltx-android-live.json" |
-    jq -e '.streams[0] | .codec_name=="h264" and .width==512 and .height==768 and
-        .avg_frame_rate=="24/1" and .nb_read_frames=="73"'
+    jq -e '(.streams | length) == 1 and (.streams[0] | .codec_type=="video" and
+        .codec_name=="h264" and .width==512 and .height==768 and
+        .avg_frame_rate=="24/1" and .nb_read_frames=="73")'
