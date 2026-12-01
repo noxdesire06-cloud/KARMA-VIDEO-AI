@@ -1,0 +1,36 @@
+name: Preserve verified KARMA native libraries
+on:
+  push:
+    branches: [karma-consolidation-p0]
+    paths: ['.github/workflows/karma-native-preserve.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  preserve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: karma-mnn-arm64-native-libs
+          run-id: 46562548761
+          github-token: ${{ github.token }}
+          path: native-libs
+      - name: Verify and preserve immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd native-libs
+          for lib in libMNN.so libllm.so libkarma_mnn.so; do
+            expected="$(awk -v n="$lib" '$2 ~ ("/" n "$") || $2 == n {print $1}' SHA256SUMS)"
+            test -n "$expected"
+            echo "$expected  $lib" | sha256sum -c -
+            readelf -h "$lib" | grep -q AArch64
+          done
+          grep -Fxq '40ad7e340cdf5cb29fe9d5f1f9eec794adbaef6d' mnn-upstream-sha.txt
+          tag=karma-mnn-arm64-cpu-20261201
+          zip -q ../karma-mnn-arm64-cpu.zip libMNN.so libllm.so libkarma_mnn.so SHA256SUMS mnn-upstream-sha.txt mnn-tokenizer-patched-sha256.txt
+          gh release create "$tag" ../karma-mnn-arm64-cpu.zip --target 5a7e73caed08e85d479ddf777a0cc83a32c00a04 --title "KARMA MNN ARM64 CPU runtime" --notes "Verified native build 46562548761. Native libraries only; no model weights or device validation." --prerelease
