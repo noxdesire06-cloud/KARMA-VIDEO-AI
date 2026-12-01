@@ -359,3 +359,233 @@ edit(g, "    testImplementation 'junit:junit:4.13.2'",
 sequence_test = app / "src/androidTest/java/com/tiggy/qwenimage/engine/WanSequenceAndroidTest.kt"
 sequence_test.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy2(karma / "native-ui/WanSequenceAndroidTest.kt", sequence_test)
+
+# Draft and final jobs reuse the same native worker, model pack and cancellation path.
+shutil.copy2(karma / "native-ui/WanBoard.kt", e.parent / "WanBoard.kt")
+edit(v, "    val wanFiveSeconds: Boolean = false,", """    val wanFiveSeconds: Boolean = false,
+    val karmaDraft: Boolean = false,
+    val karmaEndPhoto: Uri? = null,
+    val karmaAnchors: List<File> = emptyList(),
+    val karmaDuration: Int = 0,""")
+edit(e, '        val outputFile = File(videoDir, "$videoId.webm")\n        val partialFile = File(videoDir, "$videoId.part.webm")', '''        val outputDir = if (job.karmaDraft) context.cacheDir else videoDir
+        val outputFile = File(outputDir, "$videoId.webm")
+        val partialFile = File(outputDir, "$videoId.part.webm")
+        var endImageFile: File? = null''')
+edit(e, '            val effectiveFps = if (isMiniMaxH3) 24 else settings.fps', '''            endImageFile = job.karmaEndPhoto?.let {
+                copyReferenceImage(it, "$videoId-end", maxOf(settings.width, settings.height))
+            }
+            val effectiveFps = if (isMiniMaxH3) 24 else settings.fps''')
+edit(e, '                initImage = initImageFile,', '''                initImage = initImageFile,
+                endImage = endImageFile,''')
+edit(e, '            if (job.wanFiveSeconds) {\n                renderWanSequence', '''            if (job.karmaAnchors.isNotEmpty()) {
+                renderApprovedBoard(job, options, videoId, onUpdate)
+            } else if (job.wanFiveSeconds) {
+                renderWanSequence''')
+edit(e, '            val item = createItem(', '''            if (job.karmaDraft) {
+                return VideoItem(id = videoId, prompt = settings.prompt, videoPath = outputFile.absolutePath)
+            }
+
+            val item = createItem(''')
+edit(e, 'fallbackDuration = if (job.wanFiveSeconds) 5f else settings.numFrames.toFloat() / effectiveFps,', '''fallbackDuration = when {
+                    job.karmaDuration > 0 -> job.karmaDuration.toFloat()
+                    job.wanFiveSeconds -> 5f
+                    else -> settings.numFrames.toFloat() / effectiveFps
+                },''')
+edit(e, '            initImageFile?.delete()', '            initImageFile?.delete()\n            endImageFile?.delete()')
+edit(e, '    private data class ResolvedVideoWeights(', '''    private suspend fun renderApprovedBoard(
+        job: VideoJob,
+        options: SdCliVideoOptions,
+        videoId: String,
+        onUpdate: (EngineUpdate) -> Unit
+    ) {
+        require(options.arch == VideoModelArch.WAN && options.fps == WanBoard.FINAL_FPS)
+        require(job.karmaAnchors.size == WanBoard.POSE_COUNT && job.karmaDuration in listOf(2, 4))
+        val operation = currentCoroutineContext()
+        val segmentCount = job.karmaAnchors.size - 1
+        val framesPerSegment = job.karmaDuration * WanBoard.FINAL_FPS / segmentCount
+        val work = File(context.cacheDir, "$videoId-segments")
+        check(work.mkdirs()) { "Impossible de préparer les séquences." }
+        try {
+            val segments = job.karmaAnchors.zipWithNext().mapIndexed { index, (first, last) ->
+                operation.ensureActive()
+                if (cancelRequested) throw CancellationException("Génération arrêtée.")
+                check(context.getSystemService(PowerManager::class.java)?.currentThermalStatus
+                    ?.let { it < PowerManager.THERMAL_STATUS_SEVERE } != false) {
+                    "Le téléphone est trop chaud. Laisse-le refroidir avant de relancer."
+                }
+                val segment = File(work, "segment-$index.webm")
+                val stage = "Segment ${index + 1}/$segmentCount"
+                val span = 0.94f / segmentCount
+                onUpdate(EngineUpdate(index * span, stage))
+                renderNativeVideo(
+                    options.copy(
+                        output = segment, initImage = first, endImage = last,
+                        frames = framesPerSegment + 1, seed = options.seed xor index.toLong()
+                    ),
+                    "$videoId-$index"
+                ) { update ->
+                    onUpdate(update.copy(progress = update.progress?.let { (index + it) * span }, stage = stage))
+                }
+                check(WanSequence.isComplete(segment, framesPerSegment + 1, needsOverlap = true)) {
+                    "Le moteur a produit un segment incomplet."
+                }
+                if (index + 1 < segmentCount) kotlinx.coroutines.delay(750)
+                segment
+            }
+            onUpdate(EngineUpdate(0.96f, "Assemblage des segments"))
+            WanSequence.join(
+                segments, options.output, options.fps,
+                List(segmentCount) { framesPerSegment }, skipFirst = true
+            ) {
+                operation.ensureActive()
+                if (cancelRequested) throw CancellationException("Génération arrêtée.")
+            }
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    private data class ResolvedVideoWeights(''')
+# Board work participates in the existing task arbitration and notification lifecycle.
+edit(vm, '    fun startVideoGeneration() = startVideoGeneration(false)', '''    internal val karmaBoard = MutableStateFlow<com.tiggy.qwenimage.engine.WanBoard?>(null)
+    internal val karmaProjects = MutableStateFlow<List<WanBoard>>(emptyList())
+    private var karmaDraftJob: kotlinx.coroutines.Job? = null
+    private val karmaBoardRoot: File
+        get() = File(getApplication<Application>().filesDir, "wan-boards")
+
+    internal fun refreshKarmaProjects() {
+        viewModelScope.launch(Dispatchers.IO) {
+            karmaProjects.value = WanBoard.loadProjects(karmaBoardRoot)
+        }
+    }
+
+    internal fun openKarmaProject(board: WanBoard) {
+        if (_state.value.activeTask != null) return
+        setVideoInputImage(board.reference)
+        setVideoPrompt(board.prompt)
+        karmaBoard.value = board
+    }
+
+    internal fun retainKarmaPhoto(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(
+                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+    }
+
+    internal fun prepareKarmaBoard(lastPhoto: Uri?) {
+        if (rejectIfBusy(TaskDomain.Video)) return
+        val current = _state.value.videoSettings
+        val reference = current.inputImageUri ?: return
+        val settings = current.copy(
+            modelId = "", width = 256, height = 448, numFrames = WanBoard.PREVIEW_FRAMES,
+            fps = WanBoard.PREVIEW_FPS, steps = 4, threads = 4, cfgScale = 1f, shift = 5f
+        )
+        val id = UUID.randomUUID().toString()
+        val stage = "Calcul des poses"
+        if (!beginTask(TaskDomain.Video, id, VideoBackend.LocalWan, stage)) return
+        karmaDraftJob = viewModelScope.launch(Dispatchers.IO) {
+            val directory = File(karmaBoardRoot, id)
+            var preview: File? = null
+            var saved = false
+            try {
+                inferenceCoordinator.evictOthers("qwen")
+                invalidateEngine()
+                val job = VideoJob(id = id, settings = settings, karmaDraft = true, karmaEndPhoto = lastPhoto)
+                preview = File(videoEngine.executeGeneration(job) { update ->
+                    updateTask(TaskDomain.Video, id) {
+                        it.copy(progress = update.progress?.let { progress -> (progress * 90).toInt() }, status = stage)
+                    }
+                }.videoPath)
+                val operation = currentCoroutineContext()
+                val poses = WanBoard.extract(preview, directory) { operation.ensureActive() }
+                videoEngine.saveBoardPose(reference, poses.first())
+                if (lastPhoto != null) videoEngine.saveBoardPose(lastPhoto, poses.last())
+                operation.ensureActive()
+                val board = WanBoard(reference, lastPhoto, current.prompt, poses)
+                board.save()
+                saved = true
+                karmaBoard.value = board
+                finishTask(TaskDomain.Video, id) {
+                    it.copy(progress = 100, status = "Planche prête", error = null, resultPath = null)
+                }
+            } catch (error: Exception) {
+                finishTask(TaskDomain.Video, id) {
+                    it.copy(
+                        status = if (error is CancellationException) "Planche arrêtée" else "Échec de la planche",
+                        error = if (error is CancellationException) null else error.localizedMessage,
+                        resultPath = null
+                    )
+                }
+            } finally {
+                preview?.delete()
+                if (!saved) directory.deleteRecursively()
+            }
+        }
+    }
+
+    internal fun replaceKarmaPose(index: Int, uri: Uri) {
+        val board = karmaBoard.value ?: return
+        if (index !in board.poses.indices || _state.value.activeTask != null) return
+        val target = File(board.poses[index].parentFile, "pose-$index-${UUID.randomUUID()}.png")
+        val id = UUID.randomUUID().toString()
+        if (!beginTask(TaskDomain.Video, id, VideoBackend.LocalWan, "Import de la pose")) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                videoEngine.saveBoardPose(uri, target)
+                val updated = board.copy(poses = board.poses.toMutableList().apply { set(index, target) })
+                updated.save()
+                karmaBoard.value = updated
+                board.poses[index].delete()
+            } catch (error: Exception) {
+                target.delete()
+                if (error is CancellationException) throw error
+                showTaskError(TaskDomain.Video, error.localizedMessage ?: "Impossible de remplacer la pose.")
+            } finally {
+                finishTask(TaskDomain.Video, id) { it.copy(progress = null, resultPath = null) }
+            }
+        }
+    }
+
+    internal fun renderKarmaBoard(duration: Int, warm: Boolean) {
+        val board = karmaBoard.value ?: return
+        val current = _state.value.videoSettings
+        if (board.reference != current.inputImageUri || board.prompt != current.prompt) return
+        if (duration != 2 && duration != 4) return
+        val settings = current.copy(
+            modelId = "", width = 256, height = 448, steps = 4, cfgScale = 1f, shift = 5f,
+            fps = WanBoard.FINAL_FPS, numFrames = duration * 8 + 1, threads = if (warm) 3 else 4
+        )
+        startVideoGeneration(false, settings, board.poses, duration)
+    }
+
+    fun startVideoGeneration() = startVideoGeneration(false)''')
+edit(vm, 'import kotlinx.coroutines.isActive', 'import kotlinx.coroutines.isActive\nimport kotlinx.coroutines.ensureActive\nimport com.tiggy.qwenimage.engine.WanBoard')
+edit(vm, '''    fun startVideoGeneration(fiveSeconds: Boolean) {
+        if (rejectIfBusy(TaskDomain.Video)) return
+        val settings = _state.value.videoSettings''', '''    fun startVideoGeneration(fiveSeconds: Boolean) =
+        startVideoGeneration(fiveSeconds, _state.value.videoSettings)
+
+    private fun startVideoGeneration(
+        fiveSeconds: Boolean, settings: VideoSettings,
+        anchors: List<File> = emptyList(), duration: Int = 0
+    ) {
+        if (rejectIfBusy(TaskDomain.Video)) return''')
+edit(vm, '        val isMiniMaxH3 = isActiveVideoMiniMaxH3()\n        runCatching { settings.validateOnDevice', '        val isMiniMaxH3 = isMiniMaxH3Model(settings.modelId)\n        runCatching { settings.validateOnDevice')
+edit(vm, '            wanFiveSeconds = fiveSeconds,', '            wanFiveSeconds = fiveSeconds,\n            karmaAnchors = anchors,\n            karmaDuration = duration,')
+edit(vm, '    fun cancelVideoGeneration() {\n        videoEngine.cancelGeneration()', '''    fun cancelVideoGeneration() {
+        karmaDraftJob?.cancel()
+        videoEngine.cancelGeneration()''')
+edit(e, '''        val target = File(context.cacheDir, "video-init-$videoId.png")
+        val maxSide''', '''        val target = File(context.cacheDir, "video-init-$videoId.png")
+        saveBoardPose(uri, target, outputSide)
+        return target
+    }
+
+    internal fun saveBoardPose(uri: Uri, target: File, outputSide: Int = 448) {
+        val maxSide''')
+edit(e, '            return target\n        } catch (error: Throwable)', '        } catch (error: Throwable)')
+
+edit(e, '            initImageFile = settings.inputImageUri?.let { copyReferenceImage(it, videoId, maxOf(settings.width, settings.height)) }',
+     '            if (job.karmaAnchors.isEmpty()) initImageFile = settings.inputImageUri?.let { copyReferenceImage(it, videoId, maxOf(settings.width, settings.height)) }')

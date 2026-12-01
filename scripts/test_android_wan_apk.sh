@@ -98,7 +98,7 @@ tap_text 'karma-photo.png'
 tap_text 'Changer la photo' check
 tap_text 'Installer le moteur local' check
 adb exec-out screencap -p > "$out/photo.png"
-tap_text 'Résultats'
+tap_text 'Mes créations'
 tap_text 'Tes vidéos' check
 adb exec-out screencap -p > "$out/results.png"
 tap_text 'Exporter MP4'
@@ -121,7 +121,8 @@ ffmpeg -v error -i "$out/wan-android.mp4" -map 0:v -f framehash "$out/framehash.
 unique=$(awk -F, '!/^#/ {gsub(/ /, "", $6); print $6}' "$out/framehash.txt" | sort -u | wc -l)
 [[ "$unique" == 5 ]]
 tap_text 'OK'
-tap_text 'Modèles'
+tap_text 'Paramètres'
+tap_text 'Modèles' scroll
 tap_text 'Importer les fichiers WAN' check
 adb exec-out screencap -p > "$out/models.png"
 tap_text 'Réglages'

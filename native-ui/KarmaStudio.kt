@@ -45,10 +45,10 @@ import com.tiggy.qwenimage.QwenViewModel
 import com.tiggy.qwenimage.data.AppDomain
 import com.tiggy.qwenimage.data.HubMirrorMode
 import com.tiggy.qwenimage.data.HubPreferences
-import com.tiggy.qwenimage.data.KarmaVideoProfile
 import com.tiggy.qwenimage.data.ModelDownloadManager
 import com.tiggy.qwenimage.data.VideoItem
 import com.tiggy.qwenimage.engine.MediaExportBridge
+import com.tiggy.qwenimage.engine.WanBoard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,9 +66,10 @@ private val StudioColors = darkColorScheme(
 
 private enum class StudioTab(val title: String, val icon: ImageVector) {
     Create("Créer", Icons.Outlined.AutoAwesome),
-    Results("Résultats", Icons.Outlined.VideoLibrary),
-    Models("Modèles", Icons.Outlined.Storage),
-    Settings("Réglages", Icons.Outlined.Settings)
+    Projects("Mes projets", Icons.Outlined.FolderOpen),
+    Results("Mes créations", Icons.Outlined.VideoLibrary),
+    Settings("Paramètres", Icons.Outlined.Settings),
+    Models("Modèles", Icons.Outlined.Storage)
 }
 
 @Composable
@@ -76,8 +77,14 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(StudioTab.Create) }
-    var profile by rememberSaveable { mutableStateOf(KarmaVideoProfile.Preview) }
-    var fiveSeconds by rememberSaveable { mutableStateOf(true) }
+    val savedBoard by viewModel.karmaBoard.collectAsStateWithLifecycle()
+    val projects by viewModel.karmaProjects.collectAsStateWithLifecycle()
+    var duration by rememberSaveable { mutableIntStateOf(2) }
+    var endPhoto by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val board = savedBoard?.takeIf {
+        it.reference == state.videoSettings.inputImageUri &&
+            it.prompt == state.videoSettings.prompt && it.endReference == endPhoto
+    }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
@@ -100,10 +107,14 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
             }
         }
     }
+    LaunchedEffect(tab, savedBoard) {
+        if (tab == StudioTab.Projects) viewModel.refreshKarmaProjects()
+    }
     BackHandler(enabled = showAdvanced || tab != StudioTab.Create || selectedId != null) {
         when {
             showAdvanced -> showAdvanced = false
             selectedId != null -> selectedId = null
+            tab == StudioTab.Models -> tab = StudioTab.Settings
             else -> tab = StudioTab.Create
         }
     }
@@ -133,15 +144,16 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
-                                    CreateControls(state, viewModel, profile, fiveSeconds, { tab = StudioTab.Models }, { message = it })
+                                    CreateControls(state, viewModel, board, endPhoto, duration,
+                                        { tab = StudioTab.Models }, { message = it })
                                 }
                             }
                         }
                     }
                     NavigationBar(containerColor = StudioColors.surface, tonalElevation = 0.dp) {
-                        StudioTab.entries.forEach { item ->
+                        StudioTab.entries.filter { it != StudioTab.Models }.forEach { item ->
                             NavigationBarItem(
-                                selected = tab == item,
+                                selected = tab == item || (item == StudioTab.Settings && tab == StudioTab.Models),
                                 onClick = { tab = item; selectedId = null },
                                 icon = { Icon(item.icon, contentDescription = null) },
                                 label = { Text(item.title, maxLines = 1) },
@@ -172,14 +184,19 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         StudioTitle(tab, state.wanModelStatus?.ready == true)
                         when (tab) {
                             StudioTab.Create -> CreatePage(
-                                state, viewModel, profile, { profile = it }, fiveSeconds,
-                                { fiveSeconds = it },
+                                state, viewModel, board, endPhoto, { endPhoto = it }, duration,
+                                { duration = it },
                                 onImages = {
                                     viewModel.setDomain(AppDomain.ImageStudio)
                                     showAdvanced = true
                                 },
                                 onResults = { tab = StudioTab.Results }, onMessage = { message = it }
                             )
+                            StudioTab.Projects -> ProjectList(projects, state.activeTask == null) { project ->
+                                viewModel.openKarmaProject(project)
+                                endPhoto = project.endReference
+                                tab = StudioTab.Create
+                            }
                             StudioTab.Results -> ResultsPage(
                                 state, selected, exporting, onSelect = { selectedId = it },
                                 onCreate = { tab = StudioTab.Create },
@@ -208,7 +225,9 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                 }
                             )
                             StudioTab.Models -> ModelsPageKarma(state, viewModel) { showAdvanced = true }
-                            StudioTab.Settings -> SettingsPageKarma { showAdvanced = true }
+                            StudioTab.Settings -> SettingsPageKarma(
+                                onModels = { tab = StudioTab.Models }, onAdvanced = { showAdvanced = true }
+                            )
                         }
                         Spacer(Modifier.height(12.dp))
                     }
@@ -241,6 +260,7 @@ private fun StudioTitle(tab: StudioTab, modelReady: Boolean) {
         Text(
             when (tab) {
                 StudioTab.Create -> "Anime ta photo"
+                StudioTab.Projects -> "Mes projets"
                 StudioTab.Results -> "Tes vidéos"
                 StudioTab.Models -> "Moteurs locaux"
                 StudioTab.Settings -> "Réglages"
@@ -264,10 +284,11 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
 private fun CreatePage(
     state: QwenUiState,
     viewModel: QwenViewModel,
-    profile: KarmaVideoProfile,
-    onProfile: (KarmaVideoProfile) -> Unit,
-    fiveSeconds: Boolean,
-    onFiveSeconds: (Boolean) -> Unit,
+    board: WanBoard?,
+    endPhoto: Uri?,
+    onEndPhoto: (Uri?) -> Unit,
+    duration: Int,
+    onDuration: (Int) -> Unit,
     onImages: () -> Unit,
     onResults: () -> Unit,
     onMessage: (String) -> Unit
@@ -275,8 +296,17 @@ private fun CreatePage(
     val settings = state.videoSettings
     val task = state.videoTask
     val allowEdit = !task.running
-    val context = LocalContext.current
-    var showVideoSettings by rememberSaveable { mutableStateOf(false) }
+    var selectedPose by rememberSaveable { mutableIntStateOf(-1) }
+    val endPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            viewModel.retainKarmaPhoto(uri)
+            onEndPhoto(uri)
+        }
+    }
+    val posePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.replaceKarmaPose(selectedPose, uri)
+        selectedPose = -1
+    }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.setVideoInputImage(uri)
     }
@@ -325,37 +355,49 @@ private fun CreatePage(
             shape = RoundedCornerShape(16.dp)
         )
     }
-    Panel {
-        val frames = if (fiveSeconds) 80 else profile.frames
-        val duration = if (fiveSeconds) "5 secondes" else "$frames images"
-        Text("${profile.displayLabel(fiveSeconds)} · $duration · Sur le téléphone",
-            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = { showVideoSettings = !showVideoSettings }, enabled = allowEdit) {
-            Text(if (showVideoSettings) "Masquer les réglages vidéo" else "Réglages vidéo")
-        }
-        if (showVideoSettings) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                KarmaVideoProfile.entries.forEach { option ->
-                    FilterChip(
-                        selected = profile == option, onClick = { onProfile(option) },
-                        enabled = allowEdit,
-                        label = { Text(option.displayLabel(fiveSeconds), maxLines = 1) },
-                        modifier = Modifier.weight(1f)
-                    )
+    if (settings.inputImageUri != null) {
+        Panel {
+            if (endPhoto != null) {
+                StudioImage(endPhoto, "Photo d’arrivée", Modifier.fillMaxWidth().height(160.dp), ContentScale.Fit)
+                Row {
+                    TextButton(onClick = { endPicker.launch(arrayOf("image/*")) }, enabled = allowEdit) {
+                        Text("Changer la photo d’arrivée")
+                    }
+                    IconButton(onClick = { onEndPhoto(null) }, enabled = allowEdit) {
+                        Icon(Icons.Outlined.Close, "Retirer la photo d’arrivée")
+                    }
+                }
+            } else {
+                TextButton(onClick = { endPicker.launch(arrayOf("image/*")) }, enabled = allowEdit) {
+                    Text("Ajouter une photo d’arrivée")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !fiveSeconds, enabled = allowEdit,
-                    onClick = { onFiveSeconds(false) }, label = { Text("Court") })
-                FilterChip(selected = fiveSeconds, enabled = allowEdit,
-                    onClick = { onFiveSeconds(true) }, label = { Text("5 secondes") })
+                listOf(2, 4).forEach { seconds ->
+                    FilterChip(selected = duration == seconds, onClick = { onDuration(seconds) },
+                        enabled = allowEdit, label = { Text("$seconds s") })
+                }
             }
-            Text("${profile.width} × ${profile.height} · $frames images · 16 i/s",
-                color = StudioColors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            if (fiveSeconds) Text("Rapide réduit le temps de calcul. Standard et Détaillé visent une image plus précise.",
-                style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
-            if (!fiveSeconds && profile == KarmaVideoProfile.Preview) {
-                Text("Vérifie le mouvement avec un essai très court.", style = MaterialTheme.typography.bodySmall)
+            Text("Vertical · 24 i/s · Calcul sur le téléphone", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (board != null) {
+        Panel {
+            Text("Planche d’animation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            board.poses.chunked(2).forEachIndexed { row, poses ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    poses.forEachIndexed { column, file ->
+                        val index = row * 2 + column
+                        Column(Modifier.weight(1f)) {
+                            StudioImage(Uri.fromFile(file), "Pose ${index + 1}",
+                                Modifier.fillMaxWidth().height(120.dp), ContentScale.Fit)
+                            TextButton(
+                                onClick = { selectedPose = index; posePicker.launch(arrayOf("image/*")) },
+                                enabled = allowEdit
+                            ) { Text("Changer la pose ${index + 1}") }
+                        }
+                    }
+                }
             }
         }
     }
@@ -366,27 +408,16 @@ private fun CreatePage(
     if (!task.running && task.resultPath != null) {
         OutlinedButton(onResults, modifier = Modifier.fillMaxWidth()) { Text("Voir le résultat") }
     }
-    Panel {
-        Text("Images et génération en ligne", style = MaterialTheme.typography.titleMedium)
-        OutlinedButton(onImages, enabled = state.activeTask == null) { Text("Créer une image sur le téléphone") }
-        OutlinedButton(onClick = {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.agnes-ai.com/")))
-            } catch (_: android.content.ActivityNotFoundException) {
-                onMessage("Aucun navigateur disponible.")
-            }
-        }) { Text("Ouvrir Agnès AI dans le navigateur") }
-        Text("Le tarif Agnès dépend de ton compte et des offres en cours. Vérifie-le avant de lancer une génération.",
-            style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
-    }
+    OutlinedButton(onImages, enabled = state.activeTask == null) { Text("Créer une image sur le téléphone") }
 }
 
 @Composable
 private fun CreateControls(
     state: QwenUiState,
     viewModel: QwenViewModel,
-    profile: KarmaVideoProfile,
-    fiveSeconds: Boolean,
+    board: WanBoard?,
+    endPhoto: Uri?,
+    duration: Int,
     onModels: () -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -399,9 +430,14 @@ private fun CreateControls(
             val progress = task.progress
             if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             else LinearProgressIndicator(progress = { progress.coerceIn(0, 100) / 100f }, modifier = Modifier.fillMaxWidth())
-            val stage = task.status.takeIf { it.startsWith("Segment ") || it.startsWith("Assemblage") }
+            val stage = task.status.takeIf {
+                it.startsWith("Segment ") || it.startsWith("Assemblage") ||
+                    it == "Calcul des poses" || it == "Import de la pose"
+            }
             Text(listOfNotNull(stage, progress?.let { "$it %" }).joinToString(" · ").ifBlank { "Génération en cours sur le téléphone…" })
-            OutlinedButton(viewModel::cancelVideoGeneration, modifier = Modifier.fillMaxWidth()) { Text("Arrêter") }
+            if (task.status != "Import de la pose") {
+                OutlinedButton(viewModel::cancelVideoGeneration, modifier = Modifier.fillMaxWidth()) { Text("Arrêter") }
+            }
         }
         !ready -> Button(onModels, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
             Text("Installer le moteur local")
@@ -413,13 +449,31 @@ private fun CreateControls(
                 if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
                     onMessage("Le téléphone est trop chaud pour démarrer une génération. Réessaie après refroidissement.")
                 } else {
-                    viewModel.applyKarmaVideoProfile(profile, thermal >= PowerManager.THERMAL_STATUS_MODERATE, fiveSeconds)
-                    viewModel.startVideoGeneration(fiveSeconds)
+                    if (board == null) viewModel.prepareKarmaBoard(endPhoto)
+                    else viewModel.renderKarmaBoard(duration, thermal >= PowerManager.THERMAL_STATUS_MODERATE)
                 }
             },
-            enabled = settings.inputImageUri != null && settings.prompt.isNotBlank(),
+            enabled = state.activeTask == null && settings.inputImageUri != null && settings.prompt.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
-        ) { Text("Générer la vidéo", fontWeight = FontWeight.Bold) }
+        ) {
+            Text(if (board == null) "Prévisualiser la planche" else "Valider et générer",
+                fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun ProjectList(projects: List<WanBoard>, enabled: Boolean, onOpen: (WanBoard) -> Unit) {
+    if (projects.isEmpty()) Panel { Text("Les planches calculées apparaîtront ici.") }
+    projects.forEach { project ->
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StudioImage(Uri.fromFile(project.poses.first()), null,
+                    Modifier.size(width = 64.dp, height = 76.dp), ContentScale.Crop)
+                Text(project.prompt, modifier = Modifier.weight(1f), maxLines = 3)
+                TextButton(onClick = { onOpen(project) }, enabled = enabled) { Text("Ouvrir") }
+            }
+        }
     }
 }
 
@@ -590,7 +644,7 @@ private fun ModelsPageKarma(state: QwenUiState, viewModel: QwenViewModel, onAdva
 }
 
 @Composable
-private fun SettingsPageKarma(onAdvanced: () -> Unit) {
+private fun SettingsPageKarma(onModels: () -> Unit, onAdvanced: () -> Unit) {
     val context = LocalContext.current
     Panel {
         Text("Calcul sur le téléphone", style = MaterialTheme.typography.titleMedium)
@@ -603,6 +657,7 @@ private fun SettingsPageKarma(onAdvanced: () -> Unit) {
             context.startActivity(Intent().setClassName(context, "ai.karma.video.MainActivity")
                 .putExtra("karma_montage", true))
         }) { Text("Assembler des vidéos hors ligne") }
+        OutlinedButton(onModels) { Text("Modèles") }
         OutlinedButton(onAdvanced) { Text("Ouvrir les outils avancés") }
     }
 }

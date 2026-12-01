@@ -66,8 +66,18 @@ internal object WanSequence {
         }
     }
 
-    fun join(segments: List<File>, destination: File, checkActive: () -> Unit) {
-        require(segments.size == SEGMENTS)
+    fun join(segments: List<File>, destination: File, checkActive: () -> Unit) =
+        join(segments, destination, FPS, framesPerSegment, skipFirst = false, checkActive = checkActive)
+
+    fun join(
+        segments: List<File>,
+        destination: File,
+        fps: Int,
+        counts: List<Int>,
+        skipFirst: Boolean,
+        checkActive: () -> Unit
+    ) {
+        require(segments.isNotEmpty() && segments.size == counts.size && counts.all { it > 0 })
         val mux = MediaMuxer(destination.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM)
         var outputTrack = -1
         var written = 0
@@ -90,17 +100,17 @@ internal object WanSequence {
                         width = segmentWidth
                         height = segmentHeight
                         val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_VP8, width, height)
-                        videoFormat.setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+                        videoFormat.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                         outputTrack = mux.addTrack(videoFormat)
                         mux.start()
                     }
                     check(width == segmentWidth && height == segmentHeight) { "Les segments WAN ont des formats différents." }
                     extractor.selectTrack(track)
-                    if (index > 0) check(extractor.advance()) { "Raccord WAN sans deuxième image." }
+                    if (skipFirst || index > 0) check(extractor.advance()) { "Raccord WAN sans deuxième image." }
                     check(extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
                         "Impossible de raccorder le segment WAN à une image indépendante."
                     }
-                    repeat(framesPerSegment[index]) {
+                    repeat(counts[index]) {
                         checkActive()
                         val size = extractor.sampleSize
                         check(size in 1..8_388_608L) { "Segment WAN incomplet ou illisible." }
@@ -112,7 +122,7 @@ internal object WanSequence {
                         bytes.limit(count)
                         val flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
                             MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                        info.set(0, count, frameTimeUs(written++), flags)
+                        info.set(0, count, written++ * 1_000_000L / fps, flags)
                         mux.writeSampleData(outputTrack, bytes, info)
                         extractor.advance()
                     }
@@ -120,7 +130,7 @@ internal object WanSequence {
                     extractor.release()
                 }
             }
-            check(written == FRAME_COUNT)
+            check(written == counts.sum())
             mux.stop()
             stopped = true
         } finally {
