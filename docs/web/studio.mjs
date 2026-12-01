@@ -87,6 +87,27 @@ async function refreshAgnes() {
   renderAgnesButton();
 }
 
+async function prepareAgnesPhoto(file) {
+  const image = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d', { alpha: false });
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const photo = canvas.toDataURL('image/jpeg', 0.86);
+    if (!photo.startsWith('data:image/jpeg;base64,') || photo.length > 2_000_000) {
+      throw new Error('Photo trop lourde ou illisible.');
+    }
+    return photo;
+  } finally {
+    image.close();
+  }
+}
+
 async function runAgnes(project, key) {
   const report = message => { if (id === project) status(message); };
   let task = JSON.parse(localStorage.getItem(key));
@@ -94,10 +115,13 @@ async function runAgnes(project, key) {
     if (!agnesEnabled) return report('La génération Agnès est verrouillée.');
     const description = $('prompt').value.trim();
     if (!description) return report('Écris une description.');
-    const first_frame = window.prompt('Adresse HTTPS de la photo à envoyer à Agnès.');
-    if (first_frame === null) return;
-    try { if (new URL(first_frame).protocol !== 'https:') throw new Error(); }
-    catch { return report('Agnès demande une adresse HTTPS accessible pour la photo.'); }
+    const photo = assets.findLast(file => kind(file) === 'img');
+    if (!photo) return report('Importe une photo depuis ton téléphone.');
+    report('Préparation de « ' + photo.name + ' » pour l’envoi à Agnès…');
+    let first_frame;
+    try { first_frame = await prepareAgnesPhoto(photo); }
+    catch { return report('Impossible de préparer cette photo. Essaie une photo JPEG ou PNG.'); }
+    if (id !== project) return;
     localStorage.setItem(key, JSON.stringify({ state: 'submitting' }));
     report('Envoi du rendu à Agnès…');
     let accepted;
@@ -106,9 +130,11 @@ async function runAgnes(project, key) {
         first_frame, prompt: description + ' Conserve le visage, la coiffure et les vêtements.'
       });
     } catch (error) {
-      if (error.status !== 429) throw error;
+      if (![400, 413, 429, 503].includes(error.status)) throw error;
       localStorage.removeItem(key);
-      return report('Limite Agnès atteinte. Attends au moins une minute avant de réessayer.');
+      return report(error.status === 429
+        ? 'Limite Agnès atteinte. Attends au moins une minute avant de réessayer.'
+        : error.message);
     }
     if (typeof accepted.receipt !== 'string' || !accepted.receipt) throw new Error('Reçu manquant. Vérifie les tâches dans Agnès.');
     task = { receipt: accepted.receipt, filename: 'KARMA-Agnès-' + Date.now() + '.mp4' };
