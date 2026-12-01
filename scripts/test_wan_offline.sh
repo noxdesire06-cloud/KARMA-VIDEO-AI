@@ -30,7 +30,7 @@ if [[ ${1:-} == weights && $# == 3 ]]; then
 fi
 
 if [[ ${1:-} != render || ( $# != 4 && $# != 5 ) ]]; then
-    echo "Usage: $0 weights MANIFEST MODEL_DIR | render SD_CLI MODEL_DIR OUTPUT_DIR [preview|standard|detail|segment|segment-end]" >&2
+    echo "Usage: $0 weights MANIFEST MODEL_DIR | render SD_CLI MODEL_DIR OUTPUT_DIR [preview|standard|detail|segment|segment-end|board|board-final]" >&2
     exit 2
 fi
 
@@ -40,6 +40,7 @@ case "${5:-preview}" in
     detail)   width=480; height=832; frames=33; steps=4 ;;
     segment)  width=256; height=448; frames=29; steps=1 ;;
     segment-end) width=256; height=448; frames=25; steps=1 ;;
+    board|board-final) width=256; height=448; frames=17; steps=4 ;;
     *) echo "Unknown WAN profile" >&2; exit 2 ;;
 esac
 
@@ -53,6 +54,12 @@ else
     ffmpeg -y -v error -f lavfi -i "testsrc2=size=${width}x${height}:rate=1" \
         -frames:v 1 -threads 1 "$output/reference.png"
 fi
+fps=16
+[[ ${5:-preview} != board-final ]] || fps=24
+end_image=()
+if [[ -n ${WAN_END_FILE:-} ]]; then
+    end_image=(--end-img "$(realpath "$WAN_END_FILE")")
+fi
 # Run inference as the current user in an isolated network namespace.
 sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     -f 'elapsed_seconds=%e\npeak_rss_kib=%M' -o "$output/runtime.txt" \
@@ -60,9 +67,9 @@ sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- /usr/bin/time \
     --diffusion-model "$models/Wan2_2-TI2V-5B-Turbo-Q4_0.gguf" \
     --t5xxl "$models/umt5-xxl-encoder-Q3_K_S.gguf" \
     --taesd "$models/taew2_2.safetensors" --backend cpu --params-backend disk --vae-tiling \
-    -t 4 -W "$width" -H "$height" --video-frames "$frames" --fps 16 --steps "$steps" --seed "${WAN_SEED:-42}" \
+    -t 4 -W "$width" -H "$height" --video-frames "$frames" --fps "$fps" --steps "$steps" --seed "${WAN_SEED:-42}" \
     --cfg-scale 1 --sampling-method euler --flow-shift 5 \
-    -i "$output/reference.png" -p "${WAN_PROMPT:-A colorful scene with distinct moving shapes.}" \
+    -i "$output/reference.png" "${end_image[@]}" -p "${WAN_PROMPT:-A colorful scene with distinct moving shapes.}" \
     -o "$output/result.webm" 2>&1 | tee "$output/wan.log"
 ffprobe -v error -select_streams v:0 -count_frames \
     -show_entries stream=width,height,nb_read_frames -of json "$output/result.webm" |

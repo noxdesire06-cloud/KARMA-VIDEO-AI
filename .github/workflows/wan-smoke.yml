@@ -7,10 +7,11 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, karma-consolidation-p0]
     paths:
       - ".github/workflows/wan-smoke.yml"
       - "scripts/test_wan_offline.sh"
+      - "scripts/test_wan_board.sh"
 concurrency:
   group: karma-wan-smoke
   cancel-in-progress: true
@@ -76,8 +77,11 @@ jobs:
       - name: Measure the 33-frame Detailed profile
         if: inputs.quality_profiles
         run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/detail detail
+      - name: Validate a four-pose board and its 24 FPS render
+        if: github.ref_name == 'karma-consolidation-p0'
+        run: bash scripts/test_wan_board.sh wan-build/bin/sd-cli wan-models wan-result
       - name: Animate a real portrait with three linked WAN segments
-        if: ${{ !inputs.quality_profiles }}
+        if: ${{ github.ref_name != 'karma-consolidation-p0' && !inputs.quality_profiles }}
         run: |
           set -euo pipefail
           mkdir -p wan-result
@@ -115,4 +119,5 @@ jobs:
         with:
           name: wan-offline-smoke-${{ github.run_number }}.${{ github.run_attempt }}
           path: wan-result/
+          retention-days: 7
           if-no-files-found: ignore
