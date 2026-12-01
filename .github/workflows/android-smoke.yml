@@ -69,6 +69,12 @@ jobs:
           run-id: ${{ steps.native.outputs.id }}
           merge-multiple: true
           path: sequence-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: KARMA-NATIVE-v2.0.20.1
+          github-token: ${{ github.token }}
+          run-id: 46648713491
+          path: legacy-apk
       - name: Install offline export verifier
         run: |
           if ! command -v ffprobe; then

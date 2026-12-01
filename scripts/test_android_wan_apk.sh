@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-package=ai.karma.video
+package=ai.karma.video.ltx
 activity="$package/com.tiggy.qwenimage.MainActivity"
 out=android-test-result
 mkdir -p "$out"
@@ -61,7 +61,13 @@ adb shell getprop ro.product.cpu.abilist | tee "$out/abi.txt" | grep arm64-v8a
 (cd apk && sha256sum -c APK-SHA256.txt)
 mapfile -t apks < <(find apk -name '*.apk')
 [[ ${#apks[@]} == 1 ]]
+adb install legacy-apk/KARMA-VIDEO-AI-v2.0.20.1.apk
+adb shell run-as ai.karma.video mkdir -p files
+adb shell "run-as ai.karma.video sh -c 'echo legacy-project > files/keep.marker'"
 adb install "${apks[0]}"
+adb shell pm path ai.karma.video
+adb shell pm path "$package"
+adb shell run-as ai.karma.video cat files/keep.marker | grep -q '^legacy-project'
 adb shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 adb shell run-as "$package" mkdir -p files/omni_video
 adb push fixture/result.webm /data/local/tmp/karma-wan-fixture.webm
@@ -216,7 +222,7 @@ if ! tap_text 'karma-cooper.jpg' check; then
 fi
 tap_text 'karma-cooper.jpg'
 tap_text 'Ex. Il se lève' scroll
-adb shell input text 'Full-length%sstatic%scamera%sshot.%sThe%sastronaut%stakes%sa%sstep%sforward%sand%swaves%swith%shis%sright%shand.%sKeep%sthe%ssame%sface,%ssilver%sspacesuit%sand%syellow%sbackground.'
+adb shell input text 'Full-length%sstatic%scamera%sshot.%sThe%sastronaut%stakes%sa%sstep%sforward%sand%swaves%swith%shis%sright%shand.%sHis%sface,%ssilver%sspacesuit%sand%syellow%sbackground%sstay%sthe%ssame.'
 adb shell input keyevent BACK
 tap_text 'Créer l’aperçu LTX'
 tap_text 'Envoyer la photo à LTX' check

@@ -30,12 +30,12 @@ shutil.copytree(karma / "recovered/mobilei2v/native/mnnarm64/src", app / "src/ma
 # The recovered JNI bridge is retained but not packaged until ABI parity is tested.
 shutil.copytree(karma / "app/src/main/jniLibs", omni / "karma-recovered-native", dirs_exist_ok=True)
 g = app / "build.gradle"
-edit(g, "applicationId 'com.tiggy.omnipocket'", "applicationId 'ai.karma.video'")
+edit(g, "applicationId 'com.tiggy.omnipocket'", "applicationId 'ai.karma.video.ltx'")
 edit(g, "versionCode 6", "versionCode (200000 + (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger() * 100 + (System.getenv('GITHUB_RUN_ATTEMPT') ?: '1').toInteger())")
 edit(g, "versionName '0.2.4'", 'versionName "2.0.' + '${System.getenv(\'GITHUB_RUN_NUMBER\') ?: \'0\'}.${System.getenv(\'GITHUB_RUN_ATTEMPT\') ?: \'1\'}"')
 edit(g, "dependencies {", "dependencies {\n    implementation 'androidx.media3:media3-transformer:1.5.1'")
 m = app / "src/main/AndroidManifest.xml"
-edit(m, 'android:label="@string/app_name"', 'android:label="KARMA VIDEO AI"')
+edit(m, 'android:label="@string/app_name"', 'android:label="KARMA VIDEO AI LTX"')
 edit(m, '        <service', '        <activity android:name="ai.karma.video.MainActivity" android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />\n        <service')
 k = app / "src/main/java/com/tiggy/qwenimage/MainActivity.kt"
 edit(k, 'import com.tiggy.qwenimage.ui.QwenApp', 'import com.tiggy.qwenimage.ui.KarmaStudio\nimport com.tiggy.qwenimage.ui.QwenApp')
