@@ -191,3 +191,53 @@ if adb shell run-as "$package" test -f "$ltx_project/ltx-draft.mp4"; then
     echo "The approved LTX draft was not moved into the gallery" >&2
     exit 1
 fi
+
+# One live request from the APK with a public-domain NASA photo. No account or payment credentials.
+adb shell cmd connectivity airplane-mode disable
+adb shell svc wifi enable
+curl --fail --silent --show-error --location --max-time 25 \
+    'https://upload.wikimedia.org/wikipedia/commons/8/8f/Gordon_Cooper_posing_in_suit.jpg' \
+    -o "$out/cooper-original.jpg"
+echo "945bb4fa5b4f0b9c2ce910190bb68b19bb3dfff695a753f65884cad8c6b7491f  $out/cooper-original.jpg" | sha256sum -c
+ffmpeg -v error -y -i "$out/cooper-original.jpg" -vf scale=-2:768 -frames:v 1 -threads 1 "$out/cooper.jpg"
+adb push "$out/cooper.jpg" /sdcard/Download/karma-cooper.jpg
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/karma-cooper.jpg >/dev/null
+adb shell am force-stop "$package"
+adb shell am start -W -n "$activity"
+tap_text 'Choisir une photo'
+if ! tap_text 'karma-cooper.jpg' check; then
+    tap_text 'Show roots'
+    tap_text 'Downloads'
+    adb shell uiautomator dump /sdcard/karma-screen.xml >/dev/null
+    adb exec-out cat /sdcard/karma-screen.xml > "$out/screen.xml"
+    if ! grep -q 'karma-cooper.jpg' "$out/screen.xml" && grep -q 'text="Download"' "$out/screen.xml"; then
+        tap_text 'Download'
+    fi
+fi
+tap_text 'karma-cooper.jpg'
+tap_text 'Ex. Il se lève' scroll
+adb shell input text 'Full-length%sstatic%scamera%sshot.%sThe%sastronaut%stakes%sa%sstep%sforward%sand%swaves%swith%shis%sright%shand.%sKeep%sthe%ssame%sface,%ssilver%sspacesuit%sand%syellow%sbackground.'
+adb shell input keyevent BACK
+tap_text 'Créer l’aperçu LTX'
+tap_text 'Envoyer la photo à LTX' check
+tap_text 'Envoyer et générer'
+started=$(date +%s)
+draft=''
+for attempt in {1..100}; do
+    draft=$(adb shell run-as "$package" find files/wan-boards -name ltx-draft.mp4 | tr -d '\r' | head -n 1)
+    if [[ -n "$draft" ]] && adb shell run-as "$package" test -f "${draft%/*}/board.json"; then break; fi
+    sleep 2
+done
+[[ -n "$draft" ]]
+adb shell run-as "$package" test -f "${draft%/*}/board.json"
+echo "android_live_ready_seconds=$(( $(date +%s) - started ))" | tee "$out/ltx-live-timing.txt"
+tap_text 'Valider et garder la vidéo'
+tap_text 'Voir la création'
+id=${draft%/*}
+id=${id##*/}
+adb exec-out run-as "$package" cat "files/omni_video/ltx-$id.mp4" > "$out/ltx-android-live.mp4"
+ffprobe -v error -select_streams v:0 -count_frames \
+    -show_entries stream=codec_name,width,height,avg_frame_rate,nb_read_frames -of json "$out/ltx-android-live.mp4" |
+    tee "$out/ltx-android-live.json" |
+    jq -e '.streams[0] | .codec_name=="h264" and .width==512 and .height==768 and
+        .avg_frame_rate=="24/1" and .nb_read_frames=="73"'
