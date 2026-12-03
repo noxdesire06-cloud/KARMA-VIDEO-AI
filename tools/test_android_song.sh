@@ -125,6 +125,6 @@ adb pull "$report" "$out/KARMA-mesures.json"
 jq -e '
   .schema == 1 and
   ([.records[] | select(.outcome == "ok" and .elapsed_ms > 0 and .samples >= 2) | .operation] |
-    contains(["video_export", "audio_analysis", "flipbook_export"])) and
+    contains(["activity_create_to_pre_draw", "video_export", "audio_analysis", "flipbook_export"])) and
   any(.records[]; .operation == "flipbook_export" and .output.frames == 96 and .output.has_audio == true)
 ' "$out/KARMA-mesures.json"

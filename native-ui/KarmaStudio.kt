@@ -671,6 +671,9 @@ private fun SettingsPageKarma(onAdvanced: () -> Unit) {
     Panel {
         Text("Mesures locales", style = MaterialTheme.typography.titleMedium)
         Text("Les rendus et exports enregistrent leur durée, la mémoire observée et l’état thermique.")
+        val reports = remember(context) { KarmaMeasurements.count(context) }
+        Text(if (reports == 0) "Historique vide" else "$reports mesures enregistrées",
+            style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { exportMeasurements.launch("KARMA-mesures.json") }) {
             Text("Exporter les mesures")
         }

@@ -403,9 +403,23 @@ edit(service, "    private fun handleRun(msg: Message)", """    @Volatile privat
 edit(service, 'Log.i(TAG, "Cancel requested;', 'activeMeasurement?.finish("cancelled", null)\n                        Log.i(TAG, "Cancel requested;')
 edit(service, """        Thread({
             try {""", """        Thread({
-            val metrics = org.json.JSONObject().put("render_id", jobId).put("engine", engine)
-            args.indexOf("--backend").takeIf { it >= 0 }?.let { index ->
-                args.getOrNull(index + 1)?.takeIf { it in setOf("cpu", "opencl", "vulkan") }?.let { metrics.put("backend", it) }
+            fun argument(flag: String): String? =
+                args.indexOf(flag).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+            val kind = when {
+                engine == InferenceWorkerProtocol.ENGINE_YUE2 -> "music"
+                argument("-M") == "vid_gen" -> "video"
+                else -> "image"
+            }
+            val metrics = org.json.JSONObject().put("render_id", jobId).put("engine", engine).put("kind", kind)
+            val backend = argument("--backend")
+            when {
+                backend == "cpu" -> metrics.put("backend", "cpu")
+                backend == "opencl" || backend?.contains("GPUOpenCL") == true -> metrics.put("backend", "opencl")
+                backend == "vulkan" -> metrics.put("backend", "vulkan")
+            }
+            mapOf("-W" to "width", "-H" to "height", "-t" to "threads", "--steps" to "steps",
+                "--video-frames" to "requested_frames").forEach { (flag, field) ->
+                argument(flag)?.toIntOrNull()?.let { metrics.put(field, it) }
             }
             val measurement = KarmaMeasurements.start(this, "native_inference", metrics)
             activeMeasurement = measurement
@@ -419,3 +433,11 @@ edit(service, """                jobRunning.set(false)
                 jobRunning.set(false)
             }
         }, "omni-engine-""")
+
+edit(k, "import com.tiggy.qwenimage.ui.KarmaStudio", "import com.tiggy.qwenimage.ui.KarmaStudio\nimport androidx.core.view.doOnPreDraw")
+edit(k, """    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)""", """    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val startup = if (savedInstanceState == null)
+            ai.karma.video.KarmaMeasurements.start(this, "activity_create_to_pre_draw", null) else null
+        window.decorView.doOnPreDraw { startup?.finish("ok", null) }""")
