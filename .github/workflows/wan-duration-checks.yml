@@ -1,0 +1,34 @@
+name: WAN duration checks
+on:
+  push:
+    branches: [runway-local-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  planner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and verify planner
+        run: |
+          cat > /tmp/PlanTest.kt <<'EOF'
+          package com.tiggy.qwenimage.engine
+          fun main() {
+              for (seconds in 1..180) {
+                  val p = WanDurationPlan.plan(seconds)
+                  check(p.sumOf { it.keep } == seconds * 16)
+                  check(p.first().discard == 0)
+                  check(p.drop(1).all { it.discard == 1 })
+                  check(p.all { it.keep > 0 && it.requiredFrames <= 29 })
+                  check(p.map { it.index } == p.indices.toList())
+              }
+              check(WanDurationPlan.plan(5).map { it.keep } == listOf(29,28,23))
+              check(runCatching { WanDurationPlan.plan(0) }.isFailure)
+              check(runCatching { WanDurationPlan.plan(181) }.isFailure)
+              println("All duration planning checks passed")
+          }
+          EOF
+          kotlinc native-ui/WanDurationPlan.kt /tmp/PlanTest.kt -include-runtime -d /tmp/plan.jar
+          java -jar /tmp/plan.jar
