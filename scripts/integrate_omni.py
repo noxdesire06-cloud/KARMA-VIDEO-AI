@@ -217,6 +217,7 @@ edit(worker, '    private fun sendCancel(remote: Messenger)', '''    private fun
 
 # Keep the sequence option on a single job. Advanced single-clip controls keep their existing flow.
 shutil.copy2(karma / "native-ui/WanSequence.kt", e.parent / "WanSequence.kt")
+shutil.copy2(karma / "native-ui/WanDurationPlan.kt", e.parent / "WanDurationPlan.kt")
 edit(v, '''data class VideoJob(
     val id: String = UUID.randomUUID().toString(),''', '''data class VideoJob(
     val id: String = UUID.randomUUID().toString(),
@@ -279,16 +280,17 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
             .joinToString("") { "%02x".format(it) }
         val work = File(context.filesDir, "wan_sequence_pending/$key")
         check(work.isDirectory || work.mkdirs()) { "Impossible de créer le dossier de reprise WAN." }
-        val segments = (0 until WanSequence.SEGMENTS).map { File(work, "segment-$it.webm") }
+        val plan = WanDurationPlan.plan(5)
+        val segments = plan.map { File(work, "segment-${it.index}.webm") }
         val bridge = File(work, "dernier.png")
         try {
             for ((index, segment) in segments.withIndex()) {
                 op.ensureActive()
                 if (cancelRequested) throw CancellationException("Génération arrêtée.")
-                val label = "Segment ${index + 1}/${WanSequence.SEGMENTS}"
-                val span = 0.94f / WanSequence.SEGMENTS
+                val label = "Segment ${index + 1}/${plan.size}"
+                val span = 0.94f / plan.size
                 onUpdate(EngineUpdate(index * span, label))
-                val frames = if (index == segments.lastIndex) WanSequence.FINAL_SEGMENT_FRAMES else WanSequence.SEGMENT_FRAMES
+                val frames = plan[index].requiredFrames
                 if (WanSequence.isComplete(segment, frames, needsOverlap = index > 0)) continue
                 // Later clips depend on this frame. Discard them now in case rendering is interrupted again.
                 for (stale in segments.subList(index + 1, segments.size)) {
@@ -331,7 +333,7 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
                 }
             }
             onUpdate(EngineUpdate(0.96f, "Assemblage des segments"))
-            WanSequence.join(segments, options.output) {
+            WanSequence.join(segments, options.output, plan) {
                 op.ensureActive()
                 if (cancelRequested) throw CancellationException("Assemblage arrêté.")
             }
