@@ -33,10 +33,27 @@ jobs:
           git -C native apply "$PWD/patches/wan-pack-reuse.patch"
           python3 scripts/integrate_omni.py . native
           sed -i '/mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' native/settings.gradle
+      - uses: actions/cache@v4
+        id: native-libs
+        with:
+          path: |
+            native/app/src/main/jniLibs/arm64-v8a/libsd_jni.so
+            native/app/src/main/jniLibs/arm64-v8a/libyue2_jni.so
+            native/build/sd-android/deps/opencl-headers-src/CL
+            native/build/vulkan-deps
+          key: karma-arm64-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ env.OMNI_REVISION }}-${{ hashFiles('native/app/src/main/cpp/**', 'patches/**') }}
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' "ndk;$NDK_VERSION"
       - name: Prepare native dependencies
         working-directory: native
         run: bash scripts/prepare_llama.sh
+      - name: Build native inference
+        if: steps.native-libs.outputs.cache-hit != 'true'
+        working-directory: native
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          export JOBS=4
+          bash scripts/build_sd_android.sh
+          bash scripts/build_yue2_android.sh
       - name: Configure existing signing key if available
         env:
           KARMA_DEBUG_KEYSTORE_BASE64: ${{ secrets.KARMA_DEBUG_KEYSTORE_BASE64 }}
@@ -47,24 +64,50 @@ jobs:
             printf '%s' "$KARMA_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
             keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
           else
-            echo "::warning::Temporary test signature; not an in-place update."
+            echo "KARMA_APPLICATION_ID=ai.karma.video.localtest" >> "$GITHUB_ENV"
+            echo "::notice::Using the separate KARMA local test package with a temporary signer."
           fi
       - name: Test and assemble
         working-directory: native
+        env:
+          KARMA_VERSION_BASE: '210000'
+          KARMA_VERSION_SERIES: '2.1'
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
       - name: Verify and package
         run: |
           APK=native/app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
-          grep -q "package: name='ai.karma.video'" apk-badging.txt
-          python3 -c 'import zipfile; z=zipfile.ZipFile("native/app/build/outputs/apk/debug/app-debug.apk"); assert z.testzip() is None; assert "assets/wan_video.json" in z.namelist(); assert any(n.startswith("lib/arm64-v8a/") and n.endswith("/libsd_jni.so") for n in z.namelist())'
+          package=${KARMA_APPLICATION_ID:-ai.karma.video}
+          grep -Fq "package: name='$package'" apk-badging.txt
+          grep -q "launchable-activity: name='com.tiggy.qwenimage.MainActivity'" apk-badging.txt
+          python3 - <<'PY'
+          import zipfile, struct
+          with zipfile.ZipFile("native/app/build/outputs/apk/debug/app-debug.apk") as z:
+              assert z.testzip() is None
+              names = z.namelist()
+              assert "assets/wan_video.json" in names
+              libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
+              assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs)
+              for engine in ("libsd_jni.so", "libyue2_jni.so", "libomni_llm.so"):
+                  assert f"lib/arm64-v8a/{engine}" in libs, f"Missing native engine: {engine}"
+              for n in libs:
+                  h = z.read(n)[:64]
+                  assert h[:4] == b"\x7fELF" and h[4] == 2 and struct.unpack_from("<H", h, 18)[0] == 183, n
+              print("Verified ARM64 ELF libraries:", *libs, sep="\n")
+          PY
           mkdir -p dist
           cp "$APK" dist/KARMA-VIDEO-AI-local-test.apk
+          cp apk-badging.txt dist/
           cd dist
-          sha256sum *.apk > APK-SHA256.txt
+          sha256sum KARMA-VIDEO-AI-local-test.apk > APK-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: KARMA-native-test
           path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KARMA-native-instrumentation
+          path: native/app/build/outputs/apk/androidTest/debug/*.apk
           if-no-files-found: error

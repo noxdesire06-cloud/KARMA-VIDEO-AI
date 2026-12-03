@@ -22,9 +22,9 @@ s = s[:edit_launcher] + 'if(getIntent().getBooleanExtra("karma_montage",false))e
 dst.write_text(s)
 shutil.copytree(karma / "app/src/main/assets", app / "src/main/assets", dirs_exist_ok=True)
 g = app / "build.gradle"
-edit(g, "applicationId 'com.tiggy.omnipocket'", "applicationId 'ai.karma.video'")
-edit(g, "versionCode 6", "versionCode (200000 + (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger() * 100 + (System.getenv('GITHUB_RUN_ATTEMPT') ?: '1').toInteger())")
-edit(g, "versionName '0.2.4'", 'versionName "2.0.' + '${System.getenv(\'GITHUB_RUN_NUMBER\') ?: \'0\'}.${System.getenv(\'GITHUB_RUN_ATTEMPT\') ?: \'1\'}"')
+edit(g, "applicationId 'com.tiggy.omnipocket'", "applicationId (System.getenv('KARMA_APPLICATION_ID') ?: 'ai.karma.video')")
+edit(g, "versionCode 6", "versionCode ((System.getenv('KARMA_VERSION_BASE') ?: '200000').toInteger() + (System.getenv('GITHUB_RUN_NUMBER') ?: '0').toInteger() * 100 + (System.getenv('GITHUB_RUN_ATTEMPT') ?: '1').toInteger())")
+edit(g, "versionName '0.2.4'", """versionName "${System.getenv('KARMA_VERSION_SERIES') ?: '2.0'}.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}.${System.getenv('GITHUB_RUN_ATTEMPT') ?: '1'}" """.rstrip())
 edit(g, "dependencies {", "dependencies {\n    implementation 'androidx.media3:media3-transformer:1.5.1'")
 m = app / "src/main/AndroidManifest.xml"
 edit(m, 'android:label="@string/app_name"', 'android:label="KARMA VIDEO AI"')
