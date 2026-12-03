@@ -1,5 +1,13 @@
 # KARMA VIDEO AI
 
+## Calage musical hors ligne — APK ARM64 2.2.8.1
+
+- KARMA décode localement le morceau et détecte les accents d’intensité sur des fenêtres de 25 ms. Cette analyse s’applique aux morceaux de trois minutes maximum. Le storyboard rapproche les coupes des accents détectés et conserve les repères saisis manuellement.
+- Le flipbook cale les images sur le morceau dès que des accents sont trouvés. Le mode à durée fixe reste accessible. L’ordre des images affiche les durées avant export, avec un recadrage des coupes sur la grille vidéo à 24 i/s.
+- [Compilation Android](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47190882315) et [tests Kotlin et Java](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47190882351) réussis. APK signé, SHA-256 `8274b452342bb7f6be255db702b0d907c0999f855b066bd8f16f4043245d7649`. Huit bibliothèques ELF ARM64 alignées sur 16 Kio. [APK et empreinte](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47190882315/artifacts/15768477786).
+- [Test Android 16 en mode avion réussi](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47190882244). Sur un WAV de test de quatre secondes, la coupe est affichée à 1,50 s et apparaît à l’image 36 sur 96 dans le MP4 H.264 carré 720 × 720, à 24 i/s. La première attaque du signal AAC décodé apparaît à environ 1,54 s, soit un écart d’environ une image. L’export WAN de test conserve 80 images assemblées à 16 i/s en 4,999 s. [Médias, rapports et captures de test](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47190882244/artifacts/15768169591).
+- Le correctif conserve les repères enregistrés au retour du sélecteur d’images. L’APK porte l’identifiant `ai.karma.video.rhythmtest` et une signature de test, séparément de la version 2.1.4.1. Analyse des morceaux réels et performances sur le Xiaomi à mesurer. La qualité et la vitesse du moteur d’animation WAN restent celles de la version de référence.
+
 ## Validation de la branche runway-local-integration — 3 décembre 2026
 
 Le workflow [47152542710](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47152542710) compilait les APK et vérifiait leur signature. Le paquet n'incluait pas `libsd_jni.so`, car le workflow omettait les commandes de construction des bibliothèques d'inférence. La branche rétablit les compilations WAN et Yue2, contrôle les ELF ARM64, publie l'APK et son SHA-256 et permet de tester l'ensemble hors ligne sur Android 16. La branche principale est préservée.
