@@ -2,7 +2,7 @@ name: KARMA local Android smoke
 on:
   push:
     branches: [runway-local-integration]
-    paths: ['.github/workflows/karma-native-smoke.yml']
+    paths: ['.github/workflows/karma-native-smoke.yml', 'tools/test_android_song.sh']
   workflow_dispatch:
     inputs:
       native_run:
@@ -84,6 +84,7 @@ jobs:
           for script in test_android_wan_apk.sh test_android_wan_sequence.sh; do
             sed "s/^package=ai[.]karma[.]video$/package=$package/" "scripts/$script" > "smoke/$script"
           done
+          printf '\nsource tools/test_android_song.sh\n' >> smoke/test_android_wan_apk.sh
       - name: Enable KVM for Android Emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

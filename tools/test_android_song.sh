@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Sourced after the offline APK UI test so it can reuse its document-picker helper.
+fixtures="$out/song-fixtures"
+mkdir -p "$fixtures"
+ffmpeg -v error -y -f lavfi -i 'sine=frequency=660:sample_rate=48000' -t 3 "$fixtures/karma-song.wav"
+ffmpeg -v error -y -f lavfi -i 'color=c=red:size=256x256' -frames:v 1 -threads 1 "$fixtures/karma-shot-A.png"
+ffmpeg -v error -y -f lavfi -i 'color=c=blue:size=256x256' -frames:v 1 -threads 1 "$fixtures/karma-shot-B.png"
+for item in "$fixtures"/*; do
+    adb push "$item" "/sdcard/Download/$(basename "$item")"
+    adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+        -d "file:///sdcard/Download/$(basename "$item")" >/dev/null
+done
+
+open_downloads() {
+    tap_text 'Show roots'
+    tap_text 'Downloads'
+}
+
+tap_text 'Créer'
+tap_text 'Créer un clip musical'
+tap_text 'Importer le morceau'
+open_downloads
+tap_text 'karma-song.wav'
+tap_text 'Changer de morceau' check
+tap_text '1000 ms'
+tap_text 'Assembler des images avec ce morceau'
+open_downloads
+
+# DocumentsUI uses long press to start multi-selection. Derive the target from its label.
+tap_text 'karma-shot-A.png' check
+read -r x y < <(python3 - "$out/screen.xml" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+for node in ET.parse(sys.argv[1]).iter("node"):
+    if node.get("text") == "karma-shot-A.png":
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+)
+adb shell input swipe "$x" "$y" "$x" "$y" 800
+tap_text 'karma-shot-B.png'
+tap_text 'Open'
+tap_text 'Ordre des images' check
+tap_text 'Continuer'
+tap_text 'Save'
+tap_text 'Carré 720'
+tap_text 'OK'
+exported=/sdcard/Download/KARMA-montage.mp4
+adb pull "$exported" "$out/music-flipbook.mp4"
+ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate,duration -of json \
+    "$out/music-flipbook.mp4" | tee "$out/music-flipbook.json"
+jq -e '
+  (.streams | map(select(.codec_type == "video")) | first |
+    .codec_name == "h264" and .width == 720 and .height == 720 and .avg_frame_rate == "24/1" and
+    (.duration | tonumber | . >= 1.95 and . <= 2.05)) and
+  (.streams | map(select(.codec_type == "audio")) | first |
+    .codec_name == "aac" and (.duration | tonumber | . >= 1.90 and . <= 2.10))
+' "$out/music-flipbook.json"
+ffmpeg -v error -i "$out/music-flipbook.mp4" -vf 'fps=2,scale=1:1,format=rgb24' -an \
+    -f rawvideo "$out/music-flipbook-colors.rgb"
+python3 - "$out/music-flipbook-colors.rgb" <<'PY'
+from pathlib import Path
+import sys
+
+colors = Path(sys.argv[1]).read_bytes()
+assert any(r > b + 100 for r, _, b in zip(colors[0::3], colors[1::3], colors[2::3]))
+assert any(b > r + 100 for r, _, b in zip(colors[0::3], colors[1::3], colors[2::3]))
+PY
