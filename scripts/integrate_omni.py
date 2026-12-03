@@ -279,7 +279,7 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
         val recipe = settings.copy(inputImageUri = null, threads = 4).toJson().toString()
         val referenceHash = ResumableHttpDownloader.sha256(reference, op)
         val key = MessageDigest.getInstance("SHA-256")
-            .digest(("wan-sequence-v2:" + durationSeconds + ":" + referenceHash + ":" + recipe).toByteArray())
+            .digest(("wan-sequence-v3:" + durationSeconds + ":" + referenceHash + ":" + recipe).toByteArray())
             .joinToString("") { "%02x".format(it) }
         val work = File(context.filesDir, "wan_sequence_pending/$key")
         check(work.isDirectory || work.mkdirs()) { "Impossible de créer le dossier de reprise WAN." }
@@ -293,7 +293,7 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
                 val label = "Segment ${index + 1}/${plan.size}"
                 val span = 0.94f / plan.size
                 onUpdate(EngineUpdate(index * span, label))
-                val frames = plan[index].requiredFrames
+                val frames = plan[index].renderFrames
                 if (WanSequence.isComplete(segment, frames, needsOverlap = index > 0)) continue
                 // Later clips depend on this frame. Discard them now in case rendering is interrupted again.
                 for (stale in segments.subList(index + 1, segments.size)) {

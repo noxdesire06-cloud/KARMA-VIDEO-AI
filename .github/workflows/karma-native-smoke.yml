@@ -2,7 +2,7 @@ name: KARMA local Android smoke
 on:
   push:
     branches: [runway-local-integration]
-    paths: ['.github/workflows/karma-native-smoke.yml', 'tools/test_android_song.sh']
+    paths: ['.github/workflows/karma-native-smoke.yml', 'tools/test_android_song.sh', 'native-ui/WanDurationPlan.kt']
   workflow_dispatch:
     inputs:
       native_run:
@@ -26,7 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NATIVE_RUN: ${{ inputs.native_run }}
-          BUILD_HEAD: ${{ github.event.before }}
+          BUILD_HEAD: ${{ contains(github.event.head_commit.message, '[test-this-build]') && github.sha || github.event.before }}
         run: |
           id="$NATIVE_RUN"
           if [[ -z "$id" ]]; then
@@ -101,8 +101,12 @@ jobs:
           script: |
             mkdir -p android-test-result
             adb shell getprop ro.build.version.sdk | tr -d '\r' | tee android-test-result/android-api.txt | grep -Fx 36
-            bash smoke/test_android_wan_apk.sh
-            set -- sequence-test/*.apk; test "$#" -eq 1; bash smoke/test_android_wan_sequence.sh "$1"
+            set -- sequence-test/*.apk; test "$#" -eq 1
+            ui=0
+            bash smoke/test_android_wan_apk.sh || ui=$?
+            sequence=0
+            bash smoke/test_android_wan_sequence.sh "$1" || sequence=$?
+            test "$ui" -eq 0 && test "$sequence" -eq 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:

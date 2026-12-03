@@ -6,6 +6,9 @@ internal object WanDurationPlan {
     const val SOURCE_FRAMES = 29
     data class Segment(val index: Int, val discard: Int, val keep: Int) {
         val requiredFrames: Int get() = discard + keep
+
+        // The WAN VAE generates one first frame, then groups of four.
+        val renderFrames: Int get() = ((requiredFrames + 2) / 4) * 4 + 1
     }
     fun plan(seconds: Int): List<Segment> {
         require(seconds in 1..180) { "Durée autorisée : 1 à 180 secondes." }
