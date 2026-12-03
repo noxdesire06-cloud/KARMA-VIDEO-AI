@@ -13,14 +13,39 @@ done
 
 open_downloads() {
     tap_text 'Show roots'
-    tap_text 'Downloads'
+    adb shell uiautomator dump /sdcard/karma-screen.xml >/dev/null
+    adb exec-out cat /sdcard/karma-screen.xml > "$out/document-roots.xml"
+    local model root
+    model=$(adb shell getprop ro.product.model | tr -d '\r')
+    root=$(python3 - "$out/document-roots.xml" "$model" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+model = sys.argv[2].casefold()
+labels = [n.get("text", "") for n in ET.parse(sys.argv[1]).iter("node")]
+for label in labels:
+    folded = label.casefold()
+    if folded in (model, "internal storage", "pixel 6") or folded.startswith("sdk_gphone"):
+        print(label)
+        break
+PY
+    )
+    if [[ -n "$root" ]]; then
+        tap_text "$root"
+        tap_text 'Download'
+    else
+        tap_text 'Downloads'
+        adb shell uiautomator dump /sdcard/karma-screen.xml >/dev/null
+        adb exec-out cat /sdcard/karma-screen.xml > "$out/screen.xml"
+        if grep -q 'text="Download"' "$out/screen.xml"; then tap_text 'Download'; fi
+    fi
 }
 
 tap_text 'Créer'
 tap_text 'Créer un clip musical'
 tap_text 'Importer le morceau'
 open_downloads
-tap_text 'karma-song.wav'
+tap_text 'karma-song'
 tap_text 'Changer de morceau' check
 tap_text '1000 ms'
 tap_text 'Assembler des images avec ce morceau'

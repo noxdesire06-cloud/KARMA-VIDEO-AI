@@ -99,6 +99,22 @@ jobs:
             sed "s/^package=ai[.]karma[.]video$/package=$package/" "scripts/$script" > "smoke/$script"
           done
           printf '\nsource tools/test_android_song.sh\n' >> smoke/test_android_wan_apk.sh
+          cat > smoke/run.sh <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          mkdir -p android-test-result
+          adb shell getprop ro.build.version.sdk | tr -d '\r' | tee android-test-result/android-api.txt | grep -Fx 36
+          set -- sequence-test/*.apk
+          [[ $# -eq 1 && -f $1 ]]
+          # Each child shell runs independently, even if the other case fails.
+          set +e
+          bash smoke/test_android_wan_apk.sh
+          ui=$?
+          bash smoke/test_android_wan_sequence.sh "$1"
+          sequence=$?
+          set -e
+          test "$ui" -eq 0 && test "$sequence" -eq 0
+          EOF
       - name: Enable KVM for Android Emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -112,15 +128,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 4
           disable-animations: true
-          script: |
-            mkdir -p android-test-result
-            adb shell getprop ro.build.version.sdk | tr -d '\r' | tee android-test-result/android-api.txt | grep -Fx 36
-            set -- sequence-test/*.apk; test "$#" -eq 1
-            ui=0
-            bash smoke/test_android_wan_apk.sh || ui=$?
-            sequence=0
-            bash smoke/test_android_wan_sequence.sh "$1" || sequence=$?
-            test "$ui" -eq 0 && test "$sequence" -eq 0
+          script: bash smoke/run.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
