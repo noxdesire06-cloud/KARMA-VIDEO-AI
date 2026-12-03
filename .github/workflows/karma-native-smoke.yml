@@ -2,7 +2,7 @@ name: KARMA local Android smoke
 on:
   push:
     branches: [runway-local-integration]
-    paths: ['.github/workflows/karma-native-smoke.yml', 'tools/test_android_song.sh', 'native-ui/WanDurationPlan.kt']
+    paths: ['.github/workflows/karma-native-smoke.yml', '.github/workflows/karma-native-rebuild.yml', 'tools/test_android_song.sh', 'native-ui/**', 'scripts/**', 'patches/**', 'app/src/main/**']
   workflow_dispatch:
     inputs:
       native_run:
@@ -27,7 +27,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NATIVE_RUN: ${{ inputs.native_run }}
           BUILD_MESSAGE: ${{ github.event.head_commit.message }}
-          BUILD_HEAD: ${{ contains(github.event.head_commit.message, '[test-this-build]') && github.sha || github.event.before }}
+          BUILD_HEAD: ${{ github.sha }}
         run: |
           id="$NATIVE_RUN"
           if [[ -z "$id" && "$BUILD_MESSAGE" =~ \[native-run:([0-9]+)\] ]]; then
