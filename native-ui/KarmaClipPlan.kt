@@ -33,7 +33,7 @@ internal object KarmaClipPlan {
         ?: listOf("pose de départ, mouvement sur le point de commencer",
             "étape intermédiaire lisible, geste ou expression distincte", "pose finale, conséquence visible du mouvement")
 
-    fun build(source: String, durationMs: Long, style: String, identity: String): List<ClipShot> {
+    fun build(source: String, durationMs: Long, style: String, identity: String, accents: LongArray = longArrayOf()): List<ClipShot> {
         require(durationMs in 1_000..3_600_000) { "La durée doit être comprise entre 1 seconde et 1 heure." }
         val lines = source.lineSequence().map(String::trim).filter(String::isNotBlank).toList()
         require(lines.isNotEmpty()) { "Ajoute des paroles ou des indications de scène." }
@@ -53,7 +53,6 @@ internal object KarmaClipPlan {
             val padded = if (hints.first().first == 0L) hints else listOf(0L to "Introduction du morceau, avant le premier repère.") + hints
             padded.mapIndexed { i, (start, note) -> ClipCue(start, padded.getOrNull(i + 1)?.first ?: durationMs, note) }
         } else {
-            // Untimed lyrics give a rough cut, not detected beats or lyric alignment.
             val blocks = ArrayList<String>()
             var current = ArrayList<String>()
             lines.forEach { line ->
@@ -65,7 +64,8 @@ internal object KarmaClipPlan {
             }
             if (current.isNotEmpty()) blocks += current.joinToString(" ")
             require(blocks.size <= durationMs / 100) { "Trop de scènes pour cette durée." }
-            blocks.mapIndexed { i, block -> ClipCue(durationMs * i / blocks.size, durationMs * (i + 1) / blocks.size, block) }
+            val cuts = KarmaRhythm.boundaries(durationMs, blocks.size, accents)
+            blocks.mapIndexed { i, block -> ClipCue(cuts[i], cuts[i + 1], block) }
         }
         require(cues.size <= 120) { "Limite du storyboard : 120 scènes. Regroupe quelques indications." }
         val look = style.trim().ifBlank { "bande dessinée détaillée, couleurs et lumière cohérentes" }

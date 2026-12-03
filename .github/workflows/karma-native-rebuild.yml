@@ -2,7 +2,7 @@ name: KARMA native rebuild
 on:
   push:
     branches: [runway-local-integration]
-    paths: ['.github/workflows/karma-native-rebuild.yml', 'native-ui/**', 'scripts/**', 'patches/**']
+    paths: ['.github/workflows/karma-native-rebuild.yml', 'native-ui/**', 'scripts/**', 'patches/**', 'app/src/main/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,14 +64,14 @@ jobs:
             printf '%s' "$KARMA_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
             keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
           else
-            echo "KARMA_APPLICATION_ID=ai.karma.video.localtest" >> "$GITHUB_ENV"
+            echo "KARMA_APPLICATION_ID=ai.karma.video.rhythmtest" >> "$GITHUB_ENV"
             echo "::notice::Using the separate KARMA local test package with a temporary signer."
           fi
       - name: Test and assemble
         working-directory: native
         env:
-          KARMA_VERSION_BASE: '210000'
-          KARMA_VERSION_SERIES: '2.1'
+          KARMA_VERSION_BASE: '220000'
+          KARMA_VERSION_SERIES: '2.2'
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
       - name: Verify and package
         run: |

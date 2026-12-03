@@ -2,7 +2,8 @@
 # Sourced after the offline APK UI test so it can reuse its document-picker helper.
 fixtures="$out/song-fixtures"
 mkdir -p "$fixtures"
-ffmpeg -v error -y -f lavfi -i 'sine=frequency=660:sample_rate=48000' -t 3 "$fixtures/karma-song.wav"
+ffmpeg -v error -y -f lavfi \
+    -i 'aevalsrc=0.65*sin(2*PI*660*t)*(between(t\,1.5\,1.675)+between(t\,3\,3.175)):s=48000:d=4' "$fixtures/karma-song.wav"
 ffmpeg -v error -y -f lavfi -i 'color=c=red:size=256x256' -frames:v 1 -threads 1 "$fixtures/karma-shot-A.png"
 ffmpeg -v error -y -f lavfi -i 'color=c=blue:size=256x256' -frames:v 1 -threads 1 "$fixtures/karma-shot-B.png"
 for item in "$fixtures"/*; do
@@ -47,7 +48,7 @@ tap_text 'Importer le morceau'
 open_downloads
 tap_text 'karma-song'
 tap_text 'Changer de morceau' check
-tap_text '1000 ms'
+tap_text 'Caler les images sur le morceau'
 tap_text 'Assembler des images avec ce morceau'
 
 # DocumentsUI uses long press to start multi-selection. Derive the target from its label.
@@ -80,17 +81,21 @@ ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,avg_fra
 jq -e '
   (.streams | map(select(.codec_type == "video")) | first |
     .codec_name == "h264" and .width == 720 and .height == 720 and .avg_frame_rate == "24/1" and
-    (.duration | tonumber | . >= 1.95 and . <= 2.05)) and
+    (.duration | tonumber | . >= 3.95 and . <= 4.05)) and
   (.streams | map(select(.codec_type == "audio")) | first |
-    .codec_name == "aac" and (.duration | tonumber | . >= 1.90 and . <= 2.10))
+    .codec_name == "aac" and (.duration | tonumber | . >= 3.90 and . <= 4.10))
 ' "$out/music-flipbook.json"
-ffmpeg -v error -i "$out/music-flipbook.mp4" -vf 'fps=2,scale=1:1,format=rgb24' -an \
+ffmpeg -v error -i "$out/music-flipbook.mp4" -map 0:v:0 -vf 'scale=1:1,format=rgb24' -an \
     -f rawvideo "$out/music-flipbook-colors.rgb"
 python3 - "$out/music-flipbook-colors.rgb" <<'PY'
 from pathlib import Path
 import sys
 
 colors = Path(sys.argv[1]).read_bytes()
-assert any(r > b + 100 for r, _, b in zip(colors[0::3], colors[1::3], colors[2::3]))
-assert any(b > r + 100 for r, _, b in zip(colors[0::3], colors[1::3], colors[2::3]))
+frames = list(zip(colors[0::3], colors[1::3], colors[2::3]))
+assert len(frames) == 96
+first = frames[0]
+cut = next(index for index, frame in enumerate(frames) if abs(first[0] - frame[0]) > 120)
+assert 35 <= cut <= 37, cut  # 1.5 s at 24 frames/s
+print(f"Verified the color cut at frame {cut} of {len(frames)}")
 PY

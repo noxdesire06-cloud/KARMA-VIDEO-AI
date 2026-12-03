@@ -19,5 +19,24 @@ fun main() {
     check(plan[2].poses.size == 3 && plan[2].poses.distinct().size == 3 &&
         plan[2].poses[1].contains("leurs ailes changent"))
     check(plan[0].poses[1].contains("les doigts se referment") && plan[0].poses.all { it.contains("boucle gauche") })
-    println("13 contrôles du storyboard validés")
+    val envelope = DoubleArray(160)
+    for (index in 60..66) envelope[index] = 0.2
+    for (index in 120..126) envelope[index] = 0.2
+    val beats = KarmaRhythm.accents(envelope)
+    check(beats.contentEquals(longArrayOf(1_500, 3_000)))
+    check(KarmaRhythm.accents(DoubleArray(160) { 0.1 }).isEmpty())
+    check(KarmaRhythm.stillDurations(4_000, 2, beats).contentEquals(longArrayOf(1_500, 2_500)))
+    check(KarmaRhythm.stillDurations(147_000, 120, longArrayOf()).sum() == 147_000L)
+    check(KarmaRhythm.boundaries(1_000, 10, longArrayOf(131, 224, 391)).contentEquals(LongArray(11) { it * 100L }))
+    val aligned = KarmaClipPlan.build("[Couplet]\nLigne\n[Refrain]\nSuite", 4_000, "", "", beats)
+    check(aligned.first().cue.endMs == 1_500L)
+    check(KarmaClipPlan.build("0:00 A\n0:02 B", 4_000, "", "", beats).first().cue.endMs == 2_000L)
+    val dense = LongArray(7200) { it * 25L }
+    for (count in 2..120) {
+        for (duration in listOf(count * 250L, count * 250L + 1, 180_000L)) {
+            val lengths = KarmaRhythm.stillDurations(duration, count, dense)
+            check(lengths.all { it > 0 } && kotlin.math.abs(lengths.sum() - duration) <= 21)
+        }
+    }
+    println("Contrôles du storyboard et du rythme réussis")
 }

@@ -6,6 +6,17 @@ public class MainActivity extends Activity {
  @Override public void onCreate(Bundle b){super.onCreate(b);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(0,getResources().getIdentifier("status_bar_height","dimen","android")>0?getResources().getDimensionPixelSize(getResources().getIdentifier("status_bar_height","dimen","android")):0,0,0);Button back=new Button(this);back.setText("KARMA • Retour au studio");root.addView(back);Button open=new Button(this);open.setText("Ouvrir dans le navigateur système");root.addView(open);Button edit=new Button(this);edit.setText("Assembler des vidéos hors ligne");root.addView(edit);Button local=new Button(this);local.setText("Générer hors ligne • Omni Pocket");root.addView(local);local.setOnClickListener(v->{Intent launch=getPackageManager().getLaunchIntentForPackage("com.tiggy.omnipocket");if(launch!=null){android.app.ActivityManager am=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);android.app.ActivityManager.MemoryInfo mi=new android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mi);long free=new android.os.StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes();String info=String.format(java.util.Locale.FRANCE,"RAM totale : %.1f Go\nRAM disponible : %.1f Go\nStockage libre : %.1f Go\n\nWAN 2.2 nécessite environ 5,92 Go de modèles. Si la génération échoue, essaie 256 × 448, 5 images, 4 étapes, puis désactive OpenCL pour un test CPU. Ne retélécharge pas les modèles déjà installés.",mi.totalMem/1e9,mi.availMem/1e9,free/1e9);new AlertDialog.Builder(this).setTitle("Diagnostic du moteur local").setMessage(info).setNegativeButton("Annuler",null).setPositiveButton("Ouvrir Omni Pocket",(d,w)->{try{startActivity(launch);}catch(Exception e){Toast.makeText(this,"Impossible de lancer Omni Pocket",Toast.LENGTH_LONG).show();}}).show();}else{new AlertDialog.Builder(this).setTitle("Moteur local Omni Pocket").setMessage("Installe Omni Pocket depuis GitHub, télécharge un modèle compatible, puis génère et exporte ton clip MP4. Reviens dans KARMA pour le montage. Aucun moteur distant ne sera lancé automatiquement.").setNegativeButton("Annuler",null).setPositiveButton("Télécharger",(d,w)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/Tiggy-Chan/omni-pocket/releases/download/v0.2.4/omni-pocket-v0.2.4-arm64-v8a.apk")));}catch(Exception e){Toast.makeText(this,"Navigateur indisponible",Toast.LENGTH_LONG).show();}}).show();}});edit.setOnClickListener(v->{if(exporting)return;Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("video/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(i,21);});open.setOnClickListener(v->{String url=browser.getUrl();if(url==null||!url.startsWith("https://"))url=engineUrl;if(external&&url!=null&&url.startsWith("https://")){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){Toast.makeText(this,"Navigateur indisponible",Toast.LENGTH_LONG).show();}}else Toast.makeText(this,"Choisis d’abord un moteur",Toast.LENGTH_SHORT).show();});home=new WebView(this);browser=new WebView(this);setup(home);setup(browser);root.addView(home,new LinearLayout.LayoutParams(-1,0,1));root.addView(browser,new LinearLayout.LayoutParams(-1,0,1));browser.setVisibility(View.GONE);back.setOnClickListener(v->showHome());setContentView(root);home.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){Uri u=r.getUrl();if("https".equals(u.getScheme())&&r.isForMainFrame()){engineUrl=u.toString();external=true;home.setVisibility(View.GONE);browser.setVisibility(View.VISIBLE);browser.loadUrl(u.toString());return true;}return !"file".equals(u.getScheme());}});home.addJavascriptInterface(new LocalClipboard(),"KarmaClipboard"); CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(browser,true);home.loadUrl("file:///android_asset/index.html");restoreKarmaMontage(b);}
  private final java.util.Set<Uri> stills = new java.util.HashSet<>();
  private long stillDurationMs = 250;
+ private long rhythmDurationMs;
+ private long[] rhythmAccents;
+
+ private long[] stillDurations(int count) {
+  if (rhythmDurationMs > 0) {
+   return com.tiggy.qwenimage.data.KarmaRhythm.stillDurations(rhythmDurationMs, count, rhythmAccents);
+  }
+  long[] durations = new long[count];
+  java.util.Arrays.fill(durations, stillDurationMs);
+  return durations;
+ }
 
  private void restoreKarmaMontage(Bundle state) {
   soundtrack = getIntent().getParcelableExtra("karma_song_uri");
@@ -19,6 +30,9 @@ public class MainActivity extends Activity {
   if (stillDurationMs != 125 && stillDurationMs != 250 && stillDurationMs != 500 && stillDurationMs != 1000) {
    stillDurationMs = 250;
   }
+  rhythmDurationMs = getIntent().getLongExtra("karma_rhythm_duration_ms", 0);
+  rhythmAccents = getIntent().getLongArrayExtra("karma_rhythm_accents_ms");
+  if (soundtrack == null || rhythmAccents == null) rhythmDurationMs = 0;
   stills.addAll(images);
   java.util.ArrayList<Uri> ordered = state == null ? null : state.getParcelableArrayList("karma_ordered_images");
   if (ordered != null && ordered.size() >= 2 && stills.containsAll(ordered)) images = ordered;
@@ -59,9 +73,14 @@ public class MainActivity extends Activity {
   AlertDialog dialog=new AlertDialog.Builder(this).setTitle(stills.isEmpty()?"Ordre des séquences":"Ordre des images").setView(panel).setNegativeButton("Annuler",(d,w)->{if(studioMontage())finish();}).setPositiveButton("Continuer",null).create();
   Runnable[] refresh=new Runnable[1];refresh[0]=()->{
    rows.removeAllViews();
+   long[] timings=rhythmDurationMs>0&&clips.size()>=2 ? stillDurations(clips.size()) : null;
+   long startMs=0;
    for(int i=0;i<clips.size();i++){
     final int index=i;Uri uri=clips.get(i);LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);
-    TextView label=new TextView(this);label.setText((i+1)+". "+clipName(uri));label.setPadding(16,12,16,4);item.addView(label);
+    TextView label=new TextView(this);label.setText((i+1)+". "+clipName(uri)+(timings==null?"":String.format(java.util.Locale.FRANCE,
+        "   %.2f – %.2f s",startMs/1000.0,(startMs+timings[i])/1000.0)));
+     if(timings!=null)startMs+=timings[i];
+     label.setPadding(16,12,16,4);item.addView(label);
     LinearLayout controls=new LinearLayout(this);
     String[] labels={"↑","↓",stills.isEmpty()?"Lire":"Voir","Retirer"};
     for(int j=0;j<labels.length;j++){final int action=j;Button b=new Button(this);b.setText(labels[j]);b.setAllCaps(false);controls.addView(b,new LinearLayout.LayoutParams(0,-2,1));b.setEnabled(j!=0||i>0);if(j==1)b.setEnabled(i<clips.size()-1);b.setOnClickListener(v->{if(action==0||action==1){java.util.Collections.swap(clips,index,index+(action==0?-1:1));refresh[0].run();}else if(action==2){if(stills.contains(uri))previewStill(uri);else previewClip(uri);}else{clips.remove(index);refresh[0].run();}});}
@@ -89,18 +108,20 @@ public class MainActivity extends Activity {
  }
  private void chooseSoundtrack(){new AlertDialog.Builder(this).setTitle("Assemblage MP4").setMessage("Les clips seront assemblés dans l’ordre de sélection. Les formats différents seront convertis si nécessaire. Le son original sera remplacé ou retiré.").setNegativeButton("Annuler",null).setNeutralButton("Sans musique",(dialog,which)->{soundtrack=null;chooseOutput();}).setPositiveButton("Ajouter musique",(dialog,which)->{Intent audio=new Intent(Intent.ACTION_OPEN_DOCUMENT);audio.setType("audio/*");audio.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(audio,23);}).show();}
  private void finishExport(String message){exporting=false;if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK",(d,w)->{if(studioMontage())finish();}).setOnCancelListener(d->{if(studioMontage())finish();}).show();}
- 
+
  private void runMontage(Uri[] input,Uri target,Uri music,java.io.File temporary){
   java.io.File output=null;
   try{
    output=java.io.File.createTempFile("karma-normalized-",".mp4",getCacheDir());if(!output.delete())throw new java.io.IOException("Cache indisponible");
    final java.io.File normalized=output;
    java.util.ArrayList<androidx.media3.transformer.EditedMediaItem> clips=new java.util.ArrayList<>();
-   for(Uri uri:input){
+   long[] timings=stills.isEmpty()?null:stillDurations(input.length);
+   for(int index=0;index<input.length;index++){
+    Uri uri=input[index];
     androidx.media3.transformer.Effects effects=new androidx.media3.transformer.Effects(java.util.Collections.emptyList(),java.util.Collections.singletonList(androidx.media3.effect.Presentation.createForWidthAndHeight(outputWidth,outputHeight,androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT)));
     boolean image=stills.contains(uri);
     androidx.media3.common.MediaItem.Builder item=new androidx.media3.common.MediaItem.Builder().setUri(uri);
-    if(image)item.setImageDurationMs(stillDurationMs);
+    if(image)item.setImageDurationMs(timings[index]);
     androidx.media3.transformer.EditedMediaItem.Builder edit=new androidx.media3.transformer.EditedMediaItem.Builder(item.build()).setRemoveAudio(true).setEffects(effects);
     if(image)edit.setFrameRate(24);
     clips.add(edit.build());

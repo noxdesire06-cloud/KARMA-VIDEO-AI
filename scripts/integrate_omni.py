@@ -36,7 +36,7 @@ edit(k, '                        QwenApp(viewModel, llmViewModel, decisionViewMo
      """                        KarmaStudio(appState, viewModel) {
                             QwenApp(viewModel, llmViewModel, decisionViewModel, hubViewModel, kbViewModel)
                         }""")
-for name, package in [("KarmaStudio", "ui"), ("KarmaSongPanel", "ui"), ("KarmaClipPlan", "data"), ("KarmaVideoProfile", "data")]:
+for name, package in [("KarmaStudio", "ui"), ("KarmaSongPanel", "ui"), ("KarmaClipPlan", "data"), ("KarmaRhythm", "data"), ("KarmaAudioAnalysis", "data"), ("KarmaVideoProfile", "data")]:
     shutil.copy2(karma / f"native-ui/{name}.kt", app / f"src/main/java/com/tiggy/qwenimage/{package}/{name}.kt")
 # Disable upstream self-update entry point at the manifest level: this APK uses KARMA releases.
 edit(m, '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />', '')
