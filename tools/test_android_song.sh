@@ -49,7 +49,6 @@ tap_text 'karma-song'
 tap_text 'Changer de morceau' check
 tap_text '1000 ms'
 tap_text 'Assembler des images avec ce morceau'
-open_downloads
 
 # DocumentsUI uses long press to start multi-selection. Derive the target from its label.
 tap_text 'karma-shot-A.png' check
@@ -59,7 +58,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 for node in ET.parse(sys.argv[1]).iter("node"):
-    if node.get("text") == "karma-shot-A.png":
+    if any(node.get(attr, "").startswith("karma-shot-A.png") for attr in ("text", "content-desc")):
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
         print((x1 + x2) // 2, (y1 + y2) // 2)
         break
@@ -73,7 +72,8 @@ tap_text 'Continuer'
 tap_text 'Save'
 tap_text 'Carré 720'
 tap_text 'OK'
-exported=/sdcard/Download/KARMA-montage.mp4
+exported=$(adb shell 'find /sdcard/ -name KARMA-montage.mp4 -type f 2>/dev/null | head -n 1' | tr -d '\r')
+[[ -n "$exported" ]]
 adb pull "$exported" "$out/music-flipbook.mp4"
 ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate,duration -of json \
     "$out/music-flipbook.mp4" | tee "$out/music-flipbook.json"
