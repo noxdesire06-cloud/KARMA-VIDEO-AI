@@ -13,7 +13,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: karma-local-android-smoke
+  group: karma-local-android-smoke-${{ github.run_id }}
   cancel-in-progress: true
 jobs:
   emulator:
@@ -26,9 +26,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NATIVE_RUN: ${{ inputs.native_run }}
+          BUILD_MESSAGE: ${{ github.event.head_commit.message }}
           BUILD_HEAD: ${{ contains(github.event.head_commit.message, '[test-this-build]') && github.sha || github.event.before }}
         run: |
           id="$NATIVE_RUN"
+          if [[ -z "$id" && "$BUILD_MESSAGE" =~ \[native-run:([0-9]+)\] ]]; then
+            id="${BASH_REMATCH[1]}"
+          fi
           if [[ -z "$id" ]]; then
             [[ "$BUILD_HEAD" =~ ^[a-f0-9]{40}$ ]]
             for attempt in {1..100}; do
@@ -55,12 +59,6 @@ jobs:
           path: apk
       - uses: actions/download-artifact@v4
         with:
-          name: wan-offline-smoke-1.1
-          github-token: ${{ github.token }}
-          run-id: 46354100948
-          path: fixture
-      - uses: actions/download-artifact@v4
-        with:
           name: KARMA-native-instrumentation
           github-token: ${{ github.token }}
           run-id: ${{ steps.native.outputs.id }}
@@ -69,10 +67,26 @@ jobs:
       - name: Install offline export verifier
         run: |
           if ! command -v ffprobe; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq ffmpeg
+            media_tools="$RUNNER_TEMP/ffmpeg"
+            mkdir -p "$media_tools"
+            curl --fail --silent --show-error --location --retry 2 --max-time 75 \
+              https://johnvansickle.com/ffmpeg/releases/ffmpeg-7.0.2-amd64-static.tar.xz \
+              -o "$media_tools/dist.tar.xz"
+            echo "abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67  $media_tools/dist.tar.xz" | sha256sum -c
+            tar -xJf "$media_tools/dist.tar.xz" -C "$media_tools" --strip-components=1 \
+              ffmpeg-7.0.2-amd64-static/ffmpeg ffmpeg-7.0.2-amd64-static/ffprobe
+            echo "$media_tools" >> "$GITHUB_PATH"
           fi
           command -v jq
+      - name: Prepare a real portrait and a separate synthetic codec fixture
+        run: |
+          mkdir -p fixture
+          curl --fail --silent --show-error --location --retry 2 --max-time 40 \
+            https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/astronaut.png \
+            -o fixture/reference.png
+          echo '88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5  fixture/reference.png' | sha256sum -c
+          ffmpeg -v error -f lavfi -i 'testsrc2=size=256x448:rate=16' \
+            -frames:v 5 -pix_fmt yuv420p -c:v libvpx -g 1 fixture/result.webm
       - name: Prepare tests for the actual APK package
         run: |
           package=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" apk/apk-badging.txt)
