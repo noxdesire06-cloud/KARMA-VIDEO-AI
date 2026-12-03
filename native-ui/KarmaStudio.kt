@@ -80,6 +80,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
     var fiveSeconds by rememberSaveable { mutableStateOf(true) }
     var durationSeconds by rememberSaveable { mutableStateOf(5) }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    var showSong by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
@@ -101,9 +102,10 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
             }
         }
     }
-    BackHandler(enabled = showAdvanced || tab != StudioTab.Create || selectedId != null) {
+    BackHandler(enabled = showAdvanced || showSong || tab != StudioTab.Create || selectedId != null) {
         when {
             showAdvanced -> showAdvanced = false
+            showSong -> showSong = false
             selectedId != null -> selectedId = null
             else -> tab = StudioTab.Create
         }
@@ -127,7 +129,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
             containerColor = StudioColors.background,
             bottomBar = {
                 Column {
-                    if (tab == StudioTab.Create) {
+                    if (tab == StudioTab.Create && !showSong) {
                         Surface(color = StudioColors.background, modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
@@ -143,7 +145,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         StudioTab.entries.forEach { item ->
                             NavigationBarItem(
                                 selected = tab == item,
-                                onClick = { tab = item; selectedId = null },
+                                onClick = { tab = item; selectedId = null; showSong = false },
                                 icon = { Icon(item.icon, contentDescription = null) },
                                 label = { Text(item.title, maxLines = 1) },
                                 alwaysShowLabel = true,
@@ -163,53 +165,82 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                 Modifier.fillMaxSize().padding(insets).imePadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                key(tab, selected?.id) {
+                key(tab, selected?.id, showSong) {
                     Column(
                         Modifier.widthIn(max = 640.dp).fillMaxWidth().weight(1f)
                             .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Spacer(Modifier.height(2.dp))
-                        StudioTitle(tab, state.wanModelStatus?.ready == true)
-                        when (tab) {
-                            StudioTab.Create -> CreatePage(
-                                state, viewModel, profile, { profile = it }, fiveSeconds,
-                                { fiveSeconds = it }, durationSeconds, { durationSeconds = it },
-                                onImages = {
+                        if (showSong) {
+                            TextButton(onClick = { showSong = false }) { Text("Retour à la création") }
+                            Text("Clip musical", style = MaterialTheme.typography.headlineSmall)
+                            KarmaSongPanel(
+                                onImage = { prompt ->
                                     viewModel.setDomain(AppDomain.ImageStudio)
+                                    viewModel.setPrompt(prompt)
+                                    viewModel.updateMossSettings { it.copy(prompt = prompt) }
+                                    viewModel.updateCustomSdSettings { it.copy(prompt = prompt) }
                                     showAdvanced = true
                                 },
-                                onResults = { tab = StudioTab.Results }, onMessage = { message = it }
+                                onMotion = { shot ->
+                                    viewModel.setVideoPrompt(shot.motion)
+                                    fiveSeconds = true
+                                    durationSeconds = (((shot.cue.endMs - shot.cue.startMs) + 999) / 1000)
+                                        .toInt().coerceIn(1, 180)
+                                    showSong = false
+                                },
+                                busy = state.activeTask != null,
+                                generated = state.jobs.asSequence().mapNotNull { it.outputPath }
+                                    .distinct().map(::File).filter(File::isFile).toList().takeLast(120).map(Uri::fromFile)
                             )
-                            StudioTab.Results -> ResultsPage(
-                                state, selected, exporting, onSelect = { selectedId = it },
-                                onCreate = { tab = StudioTab.Create },
-                                onExport = { video ->
-                                    if (!exporting) {
-                                        exporting = true
-                                        scope.launch {
-                                            try {
-                                                val file = context.prepareMp4(video)
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                                    withContext(Dispatchers.IO) { context.saveVideoToGallery(file, video.id) }
-                                                    message = "MP4 enregistré dans Films / KARMA."
-                                                } else {
-                                                    pendingLegacySave = file
-                                                    legacySave.launch("KARMA-${video.id}.mp4")
+                        } else {
+                            StudioTitle(tab, state.wanModelStatus?.ready == true)
+                            when (tab) {
+                                StudioTab.Create -> {
+                                    OutlinedButton(onClick = { showSong = true }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Créer un clip musical")
+                                    }
+                                    CreatePage(
+                                        state, viewModel, profile, { profile = it }, fiveSeconds,
+                                        { fiveSeconds = it }, durationSeconds, { durationSeconds = it },
+                                        onImages = {
+                                            viewModel.setDomain(AppDomain.ImageStudio)
+                                            showAdvanced = true
+                                        },
+                                        onResults = { tab = StudioTab.Results }, onMessage = { message = it }
+                                    )
+                                }
+                                StudioTab.Results -> ResultsPage(
+                                    state, selected, exporting, onSelect = { selectedId = it },
+                                    onCreate = { tab = StudioTab.Create },
+                                    onExport = { video ->
+                                        if (!exporting) {
+                                            exporting = true
+                                            scope.launch {
+                                                try {
+                                                    val file = context.prepareMp4(video)
+                                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                        withContext(Dispatchers.IO) { context.saveVideoToGallery(file, video.id) }
+                                                        message = "MP4 enregistré dans Films / KARMA."
+                                                    } else {
+                                                        pendingLegacySave = file
+                                                        legacySave.launch("KARMA-${video.id}.mp4")
+                                                    }
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (error: Exception) {
+                                                    message = error.localizedMessage ?: "Impossible d’exporter ce clip."
+                                                } finally {
+                                                    exporting = false
                                                 }
-                                            } catch (cancelled: CancellationException) {
-                                                throw cancelled
-                                            } catch (error: Exception) {
-                                                message = error.localizedMessage ?: "Impossible d’exporter ce clip."
-                                            } finally {
-                                                exporting = false
                                             }
                                         }
                                     }
-                                }
-                            )
-                            StudioTab.Models -> ModelsPageKarma(state, viewModel) { showAdvanced = true }
-                            StudioTab.Settings -> SettingsPageKarma { showAdvanced = true }
+                                )
+                                StudioTab.Models -> ModelsPageKarma(state, viewModel) { showAdvanced = true }
+                                StudioTab.Settings -> SettingsPageKarma { showAdvanced = true }
+                            }
                         }
                         Spacer(Modifier.height(12.dp))
                     }

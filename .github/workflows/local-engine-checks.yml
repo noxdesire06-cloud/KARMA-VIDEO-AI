@@ -13,3 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run benchmark unit tests
         run: python3 -m unittest discover -s tools -p test_compare_render.py -v
+      - name: Run music scene planning tests
+        run: |
+          kotlinc native-ui/KarmaClipPlan.kt scripts/tests/KarmaClipPlanCheck.kt -include-runtime -d "$RUNNER_TEMP/karma-clip-plan.jar"
+          java -jar "$RUNNER_TEMP/karma-clip-plan.jar"
