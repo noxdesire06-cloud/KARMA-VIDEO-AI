@@ -434,10 +434,10 @@ edit(service, """                jobRunning.set(false)
             }
         }, "omni-engine-""")
 
-edit(k, "import com.tiggy.qwenimage.ui.KarmaStudio", "import com.tiggy.qwenimage.ui.KarmaStudio\nimport androidx.core.view.doOnPreDraw")
+edit(k, "import com.tiggy.qwenimage.ui.KarmaStudio", "import com.tiggy.qwenimage.ui.KarmaStudio\nimport androidx.core.view.doOnPreDraw\nimport ai.karma.video.KarmaMeasurements")
 edit(k, """    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)""", """    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val startup = if (savedInstanceState == null)
-            ai.karma.video.KarmaMeasurements.start(this, "activity_create_to_pre_draw", null) else null
+            KarmaMeasurements.start(this, "activity_create_to_pre_draw", null) else null
         window.decorView.doOnPreDraw { startup?.finish("ok", null) }""")
