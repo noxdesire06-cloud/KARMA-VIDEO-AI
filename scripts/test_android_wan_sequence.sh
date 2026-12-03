@@ -26,3 +26,5 @@ jq -e '.streams[0].codec_name == "h264" and .streams[0].nb_read_frames == "80" a
 ffmpeg -v error -i "$out/wan-five-seconds.mp4" -f framehash "$out/wan-five-seconds.framehash"
 unique=$(awk -F, '!/^#/ {gsub(/ /, "", $6); print $6}' "$out/wan-five-seconds.framehash" | sort -u | wc -l)
 [[ "$unique" == 80 ]]
+adb exec-out "run-as $package sh -c 'cat files/karma-measurements/*.json'" |
+    jq -s -e 'map(select(.operation == "wan_assembly_test" and .outcome == "ok" and .elapsed_ms > 0)) | last'         > "$out/wan-assembly-measurement.json"

@@ -90,7 +90,7 @@ jobs:
       - name: Prepare tests for the actual APK package
         run: |
           package=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" apk/apk-badging.txt)
-          if [[ "$package" != ai.karma.video && "$package" != ai.karma.video.localtest && "$package" != ai.karma.video.rhythmtest ]]; then
+          if [[ "$package" != ai.karma.video && "$package" != ai.karma.video.localtest && "$package" != ai.karma.video.rhythmtest && "$package" != ai.karma.video.metricstest ]]; then
             echo "Unexpected Android package: $package" >&2
             exit 1
           fi

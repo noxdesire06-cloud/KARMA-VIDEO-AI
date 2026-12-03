@@ -114,3 +114,17 @@ cut = next(index for index, frame in enumerate(frames) if abs(first[0] - frame[0
 assert 35 <= cut <= 37, cut  # 1.5 s at 24 frames/s
 print(f"Verified the color cut at frame {cut} of {len(frames)}")
 PY
+
+tap_text 'Réglages'
+tap_text 'Exporter les mesures'
+tap_text 'Save'
+tap_text 'Mesures enregistrées' check
+report=$(adb shell 'find /sdcard/ -name KARMA-mesures.json -type f 2>/dev/null | head -n 1' | tr -d '\r')
+[[ -n "$report" ]]
+adb pull "$report" "$out/KARMA-mesures.json"
+jq -e '
+  .schema == 1 and
+  ([.records[] | select(.outcome == "ok" and .elapsed_ms > 0 and .samples >= 2) | .operation] |
+    contains(["video_export", "audio_analysis", "flipbook_export"])) and
+  any(.records[]; .operation == "flipbook_export" and .output.frames == 96 and .output.has_audio == true)
+' "$out/KARMA-mesures.json"

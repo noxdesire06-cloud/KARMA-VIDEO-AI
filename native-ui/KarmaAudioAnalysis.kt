@@ -1,6 +1,7 @@
 package com.tiggy.qwenimage.data
 
 import ai.karma.video.KarmaTiming
+import ai.karma.video.KarmaMeasurements
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -52,6 +53,8 @@ internal suspend fun analyzeKarmaAudio(context: Context, uri: Uri, durationMs: L
         if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) format.getInteger(MediaFormat.KEY_PCM_ENCODING)
         else AudioFormat.ENCODING_PCM_16BIT
 
+    val measurement = KarmaMeasurements.start(context, "audio_analysis",
+        org.json.JSONObject().put("source_duration_ms", durationMs))
     val extractor = MediaExtractor()
     try {
         extractor.setDataSource(context, uri, null)
@@ -78,7 +81,7 @@ internal suspend fun analyzeKarmaAudio(context: Context, uri: Uri, durationMs: L
                 accumulate(pcm, time, sampleRate, channels, encoding)
                 extractor.advance()
             }
-            return result()
+            return result().also { measurement.finish("ok", org.json.JSONObject().put("accents", it.size)) }
         }
         val decoder = MediaCodec.createDecoderByType(mime)
         try {
@@ -134,8 +137,12 @@ internal suspend fun analyzeKarmaAudio(context: Context, uri: Uri, durationMs: L
         } finally {
             decoder.release()
         }
+        return result().also { measurement.finish("ok", org.json.JSONObject().put("accents", it.size)) }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        measurement.finish("cancelled", null)
+        throw cancelled
     } finally {
         extractor.release()
+        measurement.finish("error", null)
     }
-    return result()
 }

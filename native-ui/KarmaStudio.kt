@@ -1,5 +1,6 @@
 package com.tiggy.qwenimage.ui
 
+import ai.karma.video.KarmaMeasurements
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
@@ -218,20 +219,31 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                         if (!exporting) {
                                             exporting = true
                                             scope.launch {
+                                                val measurement = KarmaMeasurements.start(context, "video_export",
+                                                    org.json.JSONObject().put("render_id", video.id))
+                                                var outcome = "error"
+                                                var output: org.json.JSONObject? = null
                                                 try {
                                                     val file = context.prepareMp4(video)
                                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                                         withContext(Dispatchers.IO) { context.saveVideoToGallery(file, video.id) }
                                                         message = "MP4 enregistré dans Films / KARMA."
+                                                        outcome = "ok"
                                                     } else {
                                                         pendingLegacySave = file
                                                         legacySave.launch("KARMA-${video.id}.mp4")
+                                                        outcome = "ready_to_save"
+                                                    }
+                                                    output = withContext(Dispatchers.IO) {
+                                                        KarmaMeasurements.video(context, Uri.fromFile(file))
                                                     }
                                                 } catch (cancelled: CancellationException) {
+                                                    outcome = "cancelled"
                                                     throw cancelled
                                                 } catch (error: Exception) {
                                                     message = error.localizedMessage ?: "Impossible d’exporter ce clip."
                                                 } finally {
+                                                    measurement.finish(outcome, output)
                                                     exporting = false
                                                 }
                                             }
@@ -638,6 +650,32 @@ private fun ModelsPageKarma(state: QwenUiState, viewModel: QwenViewModel, onAdva
 @Composable
 private fun SettingsPageKarma(onAdvanced: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var measurementMessage by remember { mutableStateOf<String?>(null) }
+    val exportMeasurements = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            measurementMessage = try {
+                withContext(Dispatchers.IO) {
+                    checkNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter(Charsets.UTF_8).use {
+                        it.write(KarmaMeasurements.history(context).toString(2))
+                    }
+                }
+                "Mesures enregistrées."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "Impossible d’enregistrer les mesures."
+            }
+        }
+    }
+    Panel {
+        Text("Mesures locales", style = MaterialTheme.typography.titleMedium)
+        Text("Les rendus et exports enregistrent leur durée, la mémoire observée et l’état thermique.")
+        OutlinedButton(onClick = { exportMeasurements.launch("KARMA-mesures.json") }) {
+            Text("Exporter les mesures")
+        }
+        measurementMessage?.let { Text(it) }
+    }
     Panel {
         Text("Calcul sur le téléphone", style = MaterialTheme.typography.titleMedium)
         Text("WAN génère sans compte, sans clé API et sans connexion une fois le moteur installé.")

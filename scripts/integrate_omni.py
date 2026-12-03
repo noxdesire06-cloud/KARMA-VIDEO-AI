@@ -13,6 +13,7 @@ dst = app / "src/main/java/ai/karma/video/MainActivity.java"
 dst.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy2(src, dst)
 shutil.copy2(src.with_name("KarmaTiming.java"), dst.with_name("KarmaTiming.java"))
+shutil.copy2(src.with_name("KarmaMeasurements.java"), dst.with_name("KarmaMeasurements.java"))
 s = dst.read_text()
 start = s.index('local.setOnClickListener(')
 end = s.index('edit.setOnClickListener', start)
@@ -357,3 +358,64 @@ edit(g, "    testImplementation 'junit:junit:4.13.2'",
 sequence_test = app / "src/androidTest/java/com/tiggy/qwenimage/engine/WanSequenceAndroidTest.kt"
 sequence_test.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy2(karma / "native-ui/WanSequenceAndroidTest.kt", sequence_test)
+
+# Device measurements use public Android APIs and contain numbers and run identifiers only.
+edit(e, 'import android.net.Uri', 'import android.net.Uri\nimport ai.karma.video.KarmaMeasurements')
+edit(e, """        cancelRequested = false
+        try {
+            currentCoroutineContext().ensureActive()""", """        cancelRequested = false
+        val measure = KarmaMeasurements.start(context, "video_generation", org.json.JSONObject()
+            .put("job_id", job.id).put("steps", job.settings.steps)
+            .put("requested_width", job.settings.width).put("requested_height", job.settings.height)
+            .put("requested_seconds", if (job.wanFiveSeconds) job.wanDurationSeconds else org.json.JSONObject.NULL))
+        var outcome = "error"
+        var metricsOutput: org.json.JSONObject? = null
+        try {
+            currentCoroutineContext().ensureActive()""")
+edit(e, """            executeOnDevice(job, onUpdate)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            if (cancelRequested) throw CancellationException("已取消视频生成") else throw error
+        } finally {
+            cancelRequested = false""", """            executeOnDevice(job, onUpdate).also { item ->
+                metricsOutput = KarmaMeasurements.video(context, Uri.fromFile(File(item.videoPath)))
+                    .put("render_id", item.id).put("engine_fps", item.fps)
+                outcome = "ok"
+            }
+        } catch (error: CancellationException) {
+            outcome = "cancelled"
+            throw error
+        } catch (error: Throwable) {
+            if (cancelRequested) {
+                outcome = "cancelled"
+                throw CancellationException("已取消视频生成")
+            }
+            throw error
+        } finally {
+            measure.finish(outcome, metricsOutput)
+            cancelRequested = false""")
+service = e.parent / "InferenceWorkerService.kt"
+edit(service, "import android.app.Service", "import android.app.Service\nimport ai.karma.video.KarmaMeasurements")
+edit(service, "    private fun handleRun(msg: Message)", """    @Volatile private var activeMeasurement: KarmaMeasurements.Span? = null
+
+    private fun handleRun(msg: Message)""")
+edit(service, 'Log.i(TAG, "Cancel requested;', 'activeMeasurement?.finish("cancelled", null)\n                        Log.i(TAG, "Cancel requested;')
+edit(service, """        Thread({
+            try {""", """        Thread({
+            val metrics = org.json.JSONObject().put("render_id", jobId).put("engine", engine)
+            args.indexOf("--backend").takeIf { it >= 0 }?.let { index ->
+                args.getOrNull(index + 1)?.takeIf { it in setOf("cpu", "opencl", "vulkan") }?.let { metrics.put("backend", it) }
+            }
+            val measurement = KarmaMeasurements.start(this, "native_inference", metrics)
+            activeMeasurement = measurement
+            try {""")
+edit(service, """                val doneMsg = Message.obtain(null, InferenceWorkerProtocol.MSG_COMPLETED)""", """                measurement.finish(if (exitCode == 0) "ok" else "error", org.json.JSONObject().put("exit_code", exitCode))
+                val doneMsg = Message.obtain(null, InferenceWorkerProtocol.MSG_COMPLETED)""")
+edit(service, """                jobRunning.set(false)
+            }
+        }, "omni-engine-""", """                measurement.finish("error", null)
+                activeMeasurement = null
+                jobRunning.set(false)
+            }
+        }, "omni-engine-""")

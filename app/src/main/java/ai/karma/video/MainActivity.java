@@ -8,6 +8,7 @@ public class MainActivity extends Activity {
  private long stillDurationMs = 250;
  private long rhythmDurationMs;
  private long[] rhythmAccents;
+ private KarmaMeasurements.Span exportMeasurement;
 
  private long[] stillDurations(int count) {
   if (rhythmDurationMs > 0) {
@@ -107,7 +108,7 @@ public class MainActivity extends Activity {
   }catch(Exception e){Toast.makeText(this,"Image illisible",Toast.LENGTH_SHORT).show();}
  }
  private void chooseSoundtrack(){new AlertDialog.Builder(this).setTitle("Assemblage MP4").setMessage("Les clips seront assemblés dans l’ordre de sélection. Les formats différents seront convertis si nécessaire. Le son original sera remplacé ou retiré.").setNegativeButton("Annuler",null).setNeutralButton("Sans musique",(dialog,which)->{soundtrack=null;chooseOutput();}).setPositiveButton("Ajouter musique",(dialog,which)->{Intent audio=new Intent(Intent.ACTION_OPEN_DOCUMENT);audio.setType("audio/*");audio.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(audio,23);}).show();}
- private void finishExport(String message){exporting=false;if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK",(d,w)->{if(studioMontage())finish();}).setOnCancelListener(d->{if(studioMontage())finish();}).show();}
+ private void finishExport(String message){if(exportMeasurement!=null){exportMeasurement.finish("error",null);exportMeasurement=null;}exporting=false;if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK",(d,w)->{if(studioMontage())finish();}).setOnCancelListener(d->{if(studioMontage())finish();}).show();}
 
  private void runMontage(Uri[] input,Uri target,Uri music,java.io.File temporary){
   java.io.File output=null;
@@ -134,6 +135,7 @@ public class MainActivity extends Activity {
      audioTransformer=null;new Thread(()->{String message;try{
       if(music==null){try(java.io.InputStream in=new java.io.FileInputStream(normalized);java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new java.io.IOException("Destination indisponible");byte[] bytes=new byte[65536];int n;while((n=in.read(bytes))!=-1)out.write(bytes,0,n);}}
       else joinVideos(new Uri[]{Uri.fromFile(normalized)},target,music);
+      if(exportMeasurement!=null)exportMeasurement.finish("ok",KarmaMeasurements.video(MainActivity.this,target));
       message="MP4 enregistré";
      }catch(Exception e){message="Échec : "+e.getMessage();}finally{normalized.delete();if(temporary!=null)temporary.delete();}final String msg=message;runOnUiThread(()->finishExport(msg));}).start();
     }
@@ -144,6 +146,12 @@ public class MainActivity extends Activity {
  }
 
  private void prepareMusic(Uri[] input,Uri target,Uri music){
+  org.json.JSONObject metrics=new org.json.JSONObject();
+  try{
+   metrics.put("clips",input.length).put("with_audio",music!=null).put("width",outputWidth)
+       .put("height",outputHeight).put("rhythm",rhythmDurationMs>0);
+  }catch(org.json.JSONException ignored){}
+  exportMeasurement=KarmaMeasurements.start(this,stills.isEmpty()?"video_montage":"flipbook_export",metrics);
   if(music==null){runMontage(input,target,null,null);return;}
   boolean aac=false;android.media.MediaExtractor probe=new android.media.MediaExtractor();
   try{probe.setDataSource(this,music,null);for(int i=0;i<probe.getTrackCount();i++){if("audio/mp4a-latm".equals(probe.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME))){aac=true;break;}}}catch(Exception e){finishExport("Musique illisible : "+e.getMessage());return;}finally{probe.release();}
