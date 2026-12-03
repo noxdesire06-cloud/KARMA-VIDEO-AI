@@ -1,0 +1,15 @@
+name: Local engine checks
+on:
+  push:
+    branches: [runway-local-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run benchmark unit tests
+        run: python3 -m unittest discover -s tools -p test_compare_render.py -v
