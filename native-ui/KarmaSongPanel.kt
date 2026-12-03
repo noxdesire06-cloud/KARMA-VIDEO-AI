@@ -47,7 +47,7 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
         mutableStateOf(prefs.getString("rhythm_accents_ms", "").orEmpty()
             .split(',').mapNotNull(String::toLongOrNull).toLongArray())
     }
-    var rhythmMontage by remember { mutableStateOf(prefs.getBoolean("rhythm_montage", false)) }
+    var rhythmMontage by remember { mutableStateOf(prefs.getBoolean("rhythm_montage", true)) }
     val canSync = songDuration in 1_000L..KarmaTiming.MAX_DURATION_MS && accents.isNotEmpty()
     var shots by remember { mutableStateOf<List<ClipShot>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }

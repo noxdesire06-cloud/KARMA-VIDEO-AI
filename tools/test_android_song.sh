@@ -48,7 +48,7 @@ tap_text 'Importer le morceau'
 open_downloads
 tap_text 'karma-song'
 tap_text 'Changer de morceau' check
-tap_text 'Caler les images sur le morceau'
+tap_text 'Caler les images sur le morceau' check
 tap_text 'Assembler des images avec ce morceau'
 
 # DocumentsUI uses long press to start multi-selection. Derive the target from its label.
@@ -69,6 +69,18 @@ adb shell input swipe "$x" "$y" "$x" "$y" 800
 tap_text 'karma-shot-B.png'
 tap_text 'Select'
 tap_text 'Ordre des images' check
+cp "$out/screen.xml" "$out/rhythm-timeline.xml"
+python3 - "$out/rhythm-timeline.xml" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+labels = [node.get("text", "") for node in ET.parse(sys.argv[1]).iter("node")]
+cut = next(float(match[1].replace(",", ".")) for label in labels
+           if (match := re.search(r"0,00\s+–\s+(\d+,\d+) s", label)))
+assert 1.45 <= cut <= 1.55, cut
+print(f"Verified the preview cut at {cut} seconds")
+PY
 tap_text 'Continuer'
 tap_text 'Save'
 tap_text 'Carré 720'
