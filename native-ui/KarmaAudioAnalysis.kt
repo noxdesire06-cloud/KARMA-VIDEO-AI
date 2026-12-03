@@ -1,5 +1,6 @@
 package com.tiggy.qwenimage.data
 
+import ai.karma.video.KarmaTiming
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -14,7 +15,7 @@ import java.nio.ByteOrder
 /** Decode audio offline and discard the PCM after accumulating 25 ms energy windows. */
 internal suspend fun analyzeKarmaAudio(context: Context, uri: Uri, durationMs: Long): LongArray {
     val operation = currentCoroutineContext()
-    val duration = durationMs.coerceIn(1, KarmaRhythm.MAX_DURATION_MS)
+    val duration = durationMs.coerceIn(1, KarmaTiming.MAX_DURATION_MS)
     val sampleCounts = IntArray((duration / KarmaRhythm.WINDOW_MS + 1).toInt())
     val energy = DoubleArray(sampleCounts.size)
     fun accumulate(pcm: ByteBuffer, timeUs: Long, sampleRate: Int, channels: Int, encoding: Int) {

@@ -1,5 +1,6 @@
 package com.tiggy.qwenimage.data
 
+import ai.karma.video.KarmaTiming
 internal data class ClipCue(val startMs: Long, val endMs: Long, val text: String)
 internal data class ClipShot(val cue: ClipCue, val image: String, val motion: String, val poses: List<String>)
 
@@ -64,7 +65,7 @@ internal object KarmaClipPlan {
             }
             if (current.isNotEmpty()) blocks += current.joinToString(" ")
             require(blocks.size <= durationMs / 100) { "Trop de scènes pour cette durée." }
-            val cuts = KarmaRhythm.boundaries(durationMs, blocks.size, accents)
+            val cuts = KarmaTiming.boundaries(durationMs, blocks.size, accents)
             blocks.mapIndexed { i, block -> ClipCue(cuts[i], cuts[i + 1], block) }
         }
         require(cues.size <= 120) { "Limite du storyboard : 120 scènes. Regroupe quelques indications." }

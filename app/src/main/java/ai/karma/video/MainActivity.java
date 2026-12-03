@@ -11,7 +11,7 @@ public class MainActivity extends Activity {
 
  private long[] stillDurations(int count) {
   if (rhythmDurationMs > 0) {
-   return com.tiggy.qwenimage.data.KarmaRhythm.stillDurations(rhythmDurationMs, count, rhythmAccents);
+   return KarmaTiming.stillDurations(rhythmDurationMs, count, rhythmAccents);
   }
   long[] durations = new long[count];
   java.util.Arrays.fill(durations, stillDurationMs);

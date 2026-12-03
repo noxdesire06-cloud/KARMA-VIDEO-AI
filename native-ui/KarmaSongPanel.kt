@@ -1,5 +1,6 @@
 package com.tiggy.qwenimage.ui
 
+import ai.karma.video.KarmaTiming
 import android.net.Uri
 import android.media.MediaMetadataRetriever
 import android.content.Context
@@ -15,7 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.tiggy.qwenimage.data.KarmaClipPlan
-import com.tiggy.qwenimage.data.KarmaRhythm
 import com.tiggy.qwenimage.data.analyzeKarmaAudio
 import com.tiggy.qwenimage.data.ClipShot
 import kotlinx.coroutines.CancellationException
@@ -48,7 +48,7 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
             .split(',').mapNotNull(String::toLongOrNull).toLongArray())
     }
     var rhythmMontage by remember { mutableStateOf(prefs.getBoolean("rhythm_montage", false)) }
-    val canSync = songDuration in 1_000L..KarmaRhythm.MAX_DURATION_MS && accents.isNotEmpty()
+    val canSync = songDuration in 1_000L..KarmaTiming.MAX_DURATION_MS && accents.isNotEmpty()
     var shots by remember { mutableStateOf<List<ClipShot>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -78,7 +78,7 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
                         )?.use { if (it.moveToFirst()) it.getString(0) else null }
                     }.getOrNull() ?: "Morceau importé"
                     val detected = try {
-                        if (duration <= KarmaRhythm.MAX_DURATION_MS) analyzeKarmaAudio(context, uri, duration)
+                        if (duration <= KarmaTiming.MAX_DURATION_MS) analyzeKarmaAudio(context, uri, duration)
                         else longArrayOf()
                     } catch (cancelled: CancellationException) {
                         throw cancelled

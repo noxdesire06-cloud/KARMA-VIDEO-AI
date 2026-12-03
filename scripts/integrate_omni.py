@@ -12,6 +12,7 @@ src = karma / "app/src/main/java/ai/karma/video/MainActivity.java"
 dst = app / "src/main/java/ai/karma/video/MainActivity.java"
 dst.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy2(src, dst)
+shutil.copy2(src.with_name("KarmaTiming.java"), dst.with_name("KarmaTiming.java"))
 s = dst.read_text()
 start = s.index('local.setOnClickListener(')
 end = s.index('edit.setOnClickListener', start)

@@ -15,5 +15,7 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_compare_render.py -v
       - name: Run music scene planning tests
         run: |
-          kotlinc native-ui/KarmaRhythm.kt native-ui/KarmaClipPlan.kt scripts/tests/KarmaClipPlanCheck.kt -include-runtime -d "$RUNNER_TEMP/karma-clip-plan.jar"
-          java -jar "$RUNNER_TEMP/karma-clip-plan.jar"
+          mkdir -p "$RUNNER_TEMP/karma-timing"
+          javac -d "$RUNNER_TEMP/karma-timing" app/src/main/java/ai/karma/video/KarmaTiming.java
+          kotlinc -classpath "$RUNNER_TEMP/karma-timing" native-ui/KarmaRhythm.kt native-ui/KarmaClipPlan.kt scripts/tests/KarmaClipPlanCheck.kt -include-runtime -d "$RUNNER_TEMP/karma-clip-plan.jar"
+          java -classpath "$RUNNER_TEMP/karma-timing:$RUNNER_TEMP/karma-clip-plan.jar" com.tiggy.qwenimage.data.KarmaClipPlanCheckKt
