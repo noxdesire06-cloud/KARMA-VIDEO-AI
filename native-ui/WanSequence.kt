@@ -67,7 +67,13 @@ internal object WanSequence {
     }
 
     fun join(segments: List<File>, destination: File, checkActive: () -> Unit) {
-        require(segments.size == SEGMENTS)
+        join(segments, destination, WanDurationPlan.plan(5), checkActive)
+    }
+
+    fun join(segments: List<File>, destination: File, plan: List<WanDurationPlan.Segment>, checkActive: () -> Unit) {
+        require(plan.isNotEmpty() && segments.size == plan.size)
+        require(plan.map { it.index } == plan.indices.toList())
+        require(plan.all { it.keep > 0 && it.requiredFrames <= SEGMENT_FRAMES && it.discard == (if (it.index == 0) 0 else 1) })
         val mux = MediaMuxer(destination.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM)
         var outputTrack = -1
         var written = 0
@@ -96,11 +102,11 @@ internal object WanSequence {
                     }
                     check(width == segmentWidth && height == segmentHeight) { "Les segments WAN ont des formats différents." }
                     extractor.selectTrack(track)
-                    if (index > 0) check(extractor.advance()) { "Raccord WAN sans deuxième image." }
+                    if (plan[index].discard > 0) check(extractor.advance()) { "Raccord WAN sans deuxième image." }
                     check(extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
                         "Impossible de raccorder le segment WAN à une image indépendante."
                     }
-                    repeat(framesPerSegment[index]) {
+                    repeat(plan[index].keep) {
                         checkActive()
                         val size = extractor.sampleSize
                         check(size in 1..8_388_608L) { "Segment WAN incomplet ou illisible." }
@@ -120,7 +126,7 @@ internal object WanSequence {
                     extractor.release()
                 }
             }
-            check(written == FRAME_COUNT)
+            check(written == plan.sumOf { it.keep })
             mux.stop()
             stopped = true
         } finally {
