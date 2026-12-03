@@ -1,0 +1,70 @@
+name: KARMA native rebuild
+on:
+  push:
+    branches: [runway-local-integration]
+    paths: ['.github/workflows/karma-native-rebuild.yml', 'native-ui/**', 'scripts/**', 'patches/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMNI_REVISION: b2caa7ca50dfa3f33827f05e2ba251285d36d576
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+      - name: Fetch and integrate pinned engine
+        run: |
+          python3 -m py_compile scripts/integrate_omni.py
+          git init native
+          git -C native fetch --depth 1 https://github.com/Tiggy-Chan/omni-pocket.git "$OMNI_REVISION"
+          git -C native checkout --detach FETCH_HEAD
+          git -C native submodule update --init --depth 1 third_party/stable-diffusion.cpp third_party/llama.cpp
+          git -C native/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
+          git -C native apply "$PWD/patches/wan-pack-import.patch" "$PWD/patches/wan-mp4-export.patch"
+          git -C native apply "$PWD/patches/wan-pack-reuse.patch"
+          python3 scripts/integrate_omni.py . native
+          sed -i '/mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' native/settings.gradle
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' "ndk;$NDK_VERSION"
+      - name: Prepare native dependencies
+        working-directory: native
+        run: bash scripts/prepare_llama.sh
+      - name: Configure existing signing key if available
+        env:
+          KARMA_DEBUG_KEYSTORE_BASE64: ${{ secrets.KARMA_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$KARMA_DEBUG_KEYSTORE_BASE64" ]]; then
+            umask 077
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KARMA_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          else
+            echo "::warning::Temporary test signature; not an in-place update."
+          fi
+      - name: Test and assemble
+        working-directory: native
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Verify and package
+        run: |
+          APK=native/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
+          grep -q "package: name='ai.karma.video'" apk-badging.txt
+          python3 -c 'import zipfile; z=zipfile.ZipFile("native/app/build/outputs/apk/debug/app-debug.apk"); assert z.testzip() is None; assert "assets/wan_video.json" in z.namelist(); assert any(n.startswith("lib/arm64-v8a/") and n.endswith("/libsd_jni.so") for n in z.namelist())'
+          mkdir -p dist
+          cp "$APK" dist/KARMA-VIDEO-AI-local-test.apk
+          cd dist
+          sha256sum *.apk > APK-SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KARMA-native-test
+          path: dist/
+          if-no-files-found: error
