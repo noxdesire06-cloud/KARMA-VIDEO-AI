@@ -66,7 +66,7 @@ PY
 )
 adb shell input swipe "$x" "$y" "$x" "$y" 800
 tap_text 'karma-shot-B.png'
-tap_text 'Open'
+tap_text 'Select'
 tap_text 'Ordre des images' check
 tap_text 'Continuer'
 tap_text 'Save'
