@@ -221,21 +221,23 @@ shutil.copy2(karma / "native-ui/WanDurationPlan.kt", e.parent / "WanDurationPlan
 edit(v, '''data class VideoJob(
     val id: String = UUID.randomUUID().toString(),''', '''data class VideoJob(
     val id: String = UUID.randomUUID().toString(),
-    val wanFiveSeconds: Boolean = false,''')
+    val wanFiveSeconds: Boolean = false,
+    val wanDurationSeconds: Int = 5,''')
 edit(vm, '''    fun startVideoGeneration() {
         if (rejectIfBusy(TaskDomain.Video)) return''', '''    fun startVideoGeneration() = startVideoGeneration(false)
 
-    fun startVideoGeneration(fiveSeconds: Boolean) {
+    fun startVideoGeneration(fiveSeconds: Boolean, durationSeconds: Int = 5) {
         if (rejectIfBusy(TaskDomain.Video)) return''')
 edit(vm, '''        val job = VideoJob(
             id = UUID.randomUUID().toString(),''', '''        val job = VideoJob(
             id = UUID.randomUUID().toString(),
-            wanFiveSeconds = fiveSeconds,''')
+            wanFiveSeconds = fiveSeconds,
+            wanDurationSeconds = durationSeconds.coerceIn(1, 180),''')
 
 edit(e, 'import android.os.Build', 'import android.os.Build\nimport android.os.PowerManager')
 edit(e, 'import android.graphics.ImageDecoder', 'import android.graphics.ImageDecoder\nimport com.tiggy.qwenimage.data.ResumableHttpDownloader\nimport java.security.MessageDigest')
 edit(e, '        val worker = InferenceWorkerClient(context)\n', '')
-edit(e, '''                fallbackDuration = settings.numFrames.toFloat() / effectiveFps,''', '''                fallbackDuration = if (job.wanFiveSeconds) 5f else settings.numFrames.toFloat() / effectiveFps,''')
+edit(e, '''                fallbackDuration = settings.numFrames.toFloat() / effectiveFps,''', '''                fallbackDuration = if (job.wanFiveSeconds) job.wanDurationSeconds.toFloat() else settings.numFrames.toFloat() / effectiveFps,''')
 edit(e, '''            val command = buildSdCliVideoCommand(options)
 ''', '')
 video_source = e.read_text()
@@ -247,7 +249,7 @@ render_body = (render_body.replace('jobId = videoId,', 'jobId = jobId,')
                           .replace('partialFile.length()', 'options.output.length()')
                           .replace('if (useOpenCl)', 'if (options.useOpenCl)'))
 video_source = video_source[:render_start] + """            if (job.wanFiveSeconds) {
-                renderWanSequence(settings, options, videoId, onUpdate)
+                renderWanSequence(settings, options, videoId, job.wanDurationSeconds, onUpdate)
             } else {
                 renderNativeVideo(options, videoId, onUpdate)
             }
@@ -267,6 +269,7 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
         settings: VideoSettings,
         options: SdCliVideoOptions,
         videoId: String,
+        durationSeconds: Int,
         onUpdate: (EngineUpdate) -> Unit
     ) {
         require(settings.modelId.isBlank() && options.arch == VideoModelArch.WAN)
@@ -276,11 +279,11 @@ e.write_text(video_source[:insertion] + """    private suspend fun renderNativeV
         val recipe = settings.copy(inputImageUri = null, threads = 4).toJson().toString()
         val referenceHash = ResumableHttpDownloader.sha256(reference, op)
         val key = MessageDigest.getInstance("SHA-256")
-            .digest(("wan-sequence-v1:" + referenceHash + ":" + recipe).toByteArray())
+            .digest(("wan-sequence-v2:" + durationSeconds + ":" + referenceHash + ":" + recipe).toByteArray())
             .joinToString("") { "%02x".format(it) }
         val work = File(context.filesDir, "wan_sequence_pending/$key")
         check(work.isDirectory || work.mkdirs()) { "Impossible de créer le dossier de reprise WAN." }
-        val plan = WanDurationPlan.plan(5)
+        val plan = WanDurationPlan.plan(durationSeconds)
         val segments = plan.map { File(work, "segment-${it.index}.webm") }
         val bridge = File(work, "dernier.png")
         try {
