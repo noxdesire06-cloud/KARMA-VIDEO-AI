@@ -32,6 +32,9 @@ internal fun karmaDuration(context: Context, uri: Uri): Long = MediaMetadataRetr
     } finally { reader.release() }
 }
 
+private fun parseAccents(values: String?): LongArray =
+    values.orEmpty().split(',').mapNotNull(String::toLongOrNull).toLongArray()
+
 @Composable
 internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> Unit, busy: Boolean, generated: List<Uri>) {
     val context = LocalContext.current
@@ -43,10 +46,7 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
     var seconds by remember { mutableStateOf(prefs.getString("seconds", "").orEmpty()) }
     var songName by remember { mutableStateOf(prefs.getString("name", "").orEmpty()) }
     var songDuration by remember { mutableLongStateOf(prefs.getLong("song_duration_ms", 0)) }
-    var accents by remember {
-        mutableStateOf(prefs.getString("rhythm_accents_ms", "").orEmpty()
-            .split(',').mapNotNull(String::toLongOrNull).toLongArray())
-    }
+    var accents by remember { mutableStateOf(parseAccents(prefs.getString("rhythm_accents_ms", null))) }
     var rhythmMontage by remember { mutableStateOf(prefs.getBoolean("rhythm_montage", true)) }
     val canSync = songDuration in 1_000L..KarmaTiming.MAX_DURATION_MS && accents.isNotEmpty()
     var shots by remember { mutableStateOf<List<ClipShot>>(emptyList()) }
@@ -109,7 +109,13 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
             if (images.isNotEmpty()) error = "Sélectionne 2 à 120 images par montage."
             return
         }
-        if (canSync && rhythmMontage && songDuration < images.size * 250L) {
+        // The document picker can finish after the panel has been recreated.
+        val audio = prefs.getString("audio", null)?.let(Uri::parse)
+        val duration = prefs.getLong("song_duration_ms", 0)
+        val beats = parseAccents(prefs.getString("rhythm_accents_ms", null))
+        val sync = audio != null && duration in 1_000L..KarmaTiming.MAX_DURATION_MS && beats.isNotEmpty() &&
+            prefs.getBoolean("rhythm_montage", true)
+        if (sync && duration < images.size * 250L) {
             error = "Le morceau est trop court pour ce nombre d’images."
             return
         }
@@ -120,11 +126,11 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
             setClassName(context, "ai.karma.video.MainActivity")
             putParcelableArrayListExtra("karma_image_uris", ArrayList(images))
             putExtra("karma_image_duration_ms", frameMs)
-            if (canSync && rhythmMontage) {
-                putExtra("karma_rhythm_duration_ms", songDuration)
-                putExtra("karma_rhythm_accents_ms", accents)
+            if (sync) {
+                putExtra("karma_rhythm_duration_ms", duration)
+                putExtra("karma_rhythm_accents_ms", beats)
             }
-            prefs.getString("audio", null)?.let { putExtra("karma_song_uri", Uri.parse(it)) }
+            audio?.let { putExtra("karma_song_uri", it) }
         })
     }
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::assembleImages)

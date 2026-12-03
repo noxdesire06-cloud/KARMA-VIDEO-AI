@@ -49,6 +49,9 @@ open_downloads
 tap_text 'karma-song'
 tap_text 'Changer de morceau' check
 tap_text 'Caler les images sur le morceau' check
+adb exec-out run-as "$package" cat shared_prefs/karma_song_draft.xml > "$out/rhythm-draft.xml"
+grep -q 'name="song_duration_ms" value="4000"' "$out/rhythm-draft.xml"
+grep -q 'name="rhythm_accents_ms">[^<]' "$out/rhythm-draft.xml"
 tap_text 'Assembler des images avec ce morceau'
 
 # DocumentsUI uses long press to start multi-selection. Derive the target from its label.
