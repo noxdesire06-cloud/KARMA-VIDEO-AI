@@ -78,6 +78,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
     var tab by rememberSaveable { mutableStateOf(StudioTab.Create) }
     var profile by rememberSaveable { mutableStateOf(KarmaVideoProfile.Preview) }
     var fiveSeconds by rememberSaveable { mutableStateOf(true) }
+    var durationSeconds by rememberSaveable { mutableStateOf(5) }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
@@ -133,7 +134,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
-                                    CreateControls(state, viewModel, profile, fiveSeconds, { tab = StudioTab.Models }, { message = it })
+                                    CreateControls(state, viewModel, profile, fiveSeconds, durationSeconds, { tab = StudioTab.Models }, { message = it })
                                 }
                             }
                         }
@@ -173,7 +174,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         when (tab) {
                             StudioTab.Create -> CreatePage(
                                 state, viewModel, profile, { profile = it }, fiveSeconds,
-                                { fiveSeconds = it },
+                                { fiveSeconds = it }, durationSeconds, { durationSeconds = it },
                                 onImages = {
                                     viewModel.setDomain(AppDomain.ImageStudio)
                                     showAdvanced = true
@@ -268,6 +269,8 @@ private fun CreatePage(
     onProfile: (KarmaVideoProfile) -> Unit,
     fiveSeconds: Boolean,
     onFiveSeconds: (Boolean) -> Unit,
+    durationSeconds: Int,
+    onDuration: (Int) -> Unit,
     onImages: () -> Unit,
     onResults: () -> Unit,
     onMessage: (String) -> Unit
@@ -326,8 +329,8 @@ private fun CreatePage(
         )
     }
     Panel {
-        val frames = if (fiveSeconds) 80 else profile.frames
-        val duration = if (fiveSeconds) "5 secondes" else "$frames images"
+        val frames = if (fiveSeconds) durationSeconds * 16 else profile.frames
+        val duration = if (fiveSeconds) "$durationSeconds secondes" else "$frames images"
         Text("${profile.displayLabel(fiveSeconds)} · $duration · Sur le téléphone",
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         TextButton(onClick = { showVideoSettings = !showVideoSettings }, enabled = allowEdit) {
@@ -348,7 +351,17 @@ private fun CreatePage(
                 FilterChip(selected = !fiveSeconds, enabled = allowEdit,
                     onClick = { onFiveSeconds(false) }, label = { Text("Court") })
                 FilterChip(selected = fiveSeconds, enabled = allowEdit,
-                    onClick = { onFiveSeconds(true) }, label = { Text("5 secondes") })
+                    onClick = { onFiveSeconds(true) }, label = { Text("Vidéo") })
+            }
+            if (fiveSeconds) {
+                for (choices in listOf(listOf(5, 10, 15), listOf(30, 60, 180))) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        choices.forEach { seconds ->
+                            FilterChip(selected = durationSeconds == seconds, enabled = allowEdit,
+                                onClick = { onDuration(seconds) }, label = { Text("$seconds s") })
+                        }
+                    }
+                }
             }
             Text("${profile.width} × ${profile.height} · $frames images · 16 i/s",
                 color = StudioColors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -387,6 +400,7 @@ private fun CreateControls(
     viewModel: QwenViewModel,
     profile: KarmaVideoProfile,
     fiveSeconds: Boolean,
+    durationSeconds: Int,
     onModels: () -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -414,7 +428,7 @@ private fun CreateControls(
                     onMessage("Le téléphone est trop chaud pour démarrer une génération. Réessaie après refroidissement.")
                 } else {
                     viewModel.applyKarmaVideoProfile(profile, thermal >= PowerManager.THERMAL_STATUS_MODERATE, fiveSeconds)
-                    viewModel.startVideoGeneration(fiveSeconds)
+                    viewModel.startVideoGeneration(fiveSeconds, durationSeconds)
                 }
             },
             enabled = settings.inputImageUri != null && settings.prompt.isNotBlank(),
