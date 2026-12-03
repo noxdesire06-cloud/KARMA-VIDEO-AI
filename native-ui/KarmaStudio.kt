@@ -56,11 +56,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private val StudioColors = darkColorScheme(
-    primary = Color(0xFFD3C5FF), onPrimary = Color(0xFF201347),
+    primary = Color(0xFFB5A0FF), onPrimary = Color(0xFF201347),
     secondary = Color(0xFF91EAD5), tertiary = Color(0xFF91EAD5),
-    background = Color(0xFF10101A), onBackground = Color(0xFFF6F1FF),
-    surface = Color(0xFF1B1B2A), onSurface = Color(0xFFF6F1FF),
-    surfaceVariant = Color(0xFF29283B), onSurfaceVariant = Color(0xFFCCC5DC),
+    background = Color(0xFF101114), onBackground = Color(0xFFF6F1FF),
+    surface = Color(0xFF202127), onSurface = Color(0xFFF6F1FF),
+    surfaceVariant = Color(0xFF303139), onSurfaceVariant = Color(0xFFCCC5DC),
     outline = Color(0xFF8D829C), outlineVariant = Color(0xFF403A53)
 )
 
@@ -365,6 +365,7 @@ private fun CreatePage(
             }
             Text("${profile.width} × ${profile.height} · $frames images · 16 i/s",
                 color = StudioColors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (fiveSeconds && durationSeconds >= 30) Text("Rendu long : commence par un aperçu de 5 s. Les segments terminés peuvent être repris avec les mêmes réglages.", style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
             if (fiveSeconds) Text("Rapide réduit le temps de calcul. Standard et Détaillé visent une image plus précise.",
                 style = MaterialTheme.typography.bodySmall, color = StudioColors.onSurfaceVariant)
             if (!fiveSeconds && profile == KarmaVideoProfile.Preview) {
