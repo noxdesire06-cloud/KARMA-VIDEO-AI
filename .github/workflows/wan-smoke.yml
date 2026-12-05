@@ -7,10 +7,11 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, runway-local-integration]
     paths:
       - ".github/workflows/wan-smoke.yml"
       - "scripts/test_wan_offline.sh"
+      - "tools/benchmark_wan_portrait.sh"
 concurrency:
   group: karma-wan-smoke
   cancel-in-progress: true
@@ -71,13 +72,13 @@ jobs:
           path: wan-models
           key: ${{ steps.weights.outputs.cache-primary-key }}
       - name: Measure the 17-frame Standard profile
-        if: inputs.quality_profiles
+        if: github.ref_name != 'runway-local-integration' && inputs.quality_profiles
         run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/standard standard
       - name: Measure the 33-frame Detailed profile
-        if: inputs.quality_profiles
+        if: github.ref_name != 'runway-local-integration' && inputs.quality_profiles
         run: bash scripts/test_wan_offline.sh render wan-build/bin/sd-cli wan-models wan-result/detail detail
       - name: Animate a real portrait with three linked WAN segments
-        if: ${{ !inputs.quality_profiles }}
+        if: ${{ github.ref_name != 'runway-local-integration' && !inputs.quality_profiles }}
         run: |
           set -euo pipefail
           mkdir -p wan-result
@@ -110,6 +111,9 @@ jobs:
           ffprobe -v error -count_frames -show_entries stream=nb_read_frames:format=duration -of json wan-result/real-wan-sequence.mp4 \
             | tee wan-result/sequence.json
           jq -e '.streams[0].nb_read_frames == "80" and (.format.duration | tonumber) == 5' wan-result/sequence.json
+      - name: Compare one and two WAN steps on the same portrait
+        if: github.ref_name == 'runway-local-integration'
+        run: bash tools/benchmark_wan_portrait.sh wan-build/bin/sd-cli wan-models wan-result/portrait-comparison
       - uses: actions/upload-artifact@v4
         if: always()
         with:
