@@ -30,6 +30,21 @@ Le rendu WAN a demandé 87,14 secondes de calcul par seconde produite. Le SSIM g
 
 [Portrait et vidéo WAN](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/46551682713/artifacts/15441737412) · [Images DreamShaper](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/46495387565/artifacts/15415381008)
 
+## Portrait WAN Turbo — comparaison du 5 décembre 2026
+
+Les deux essais ont été exécutés hors ligne successivement sur le même runner Linux ARM64. Même portrait NASA, même consigne, même graine 42, même modèle WAN Turbo Q4_0, quatre threads CPU, 256 × 448 et 17 images à 16 i/s. La deuxième exécution a pu bénéficier du cache disque de la première.
+
+| Étapes de diffusion | Temps | Pic RSS | Images distinctes | SSIM moyen par rapport au portrait initial |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 114,01 s | 3,06 Gio | 17 | 0,5440 |
+| 2 | 161,34 s | 3,06 Gio | 17 | 0,5442 |
+
+La deuxième étape coûte **47,33 s supplémentaires (+41,5 %)** pour 1,0625 s de vidéo. L'écart entre les deux rendus est de 1,10 niveau de luminance sur 255 en moyenne, image par image. Les trois vignettes de chaque rendu montrent des déformations proches du visage et une rotation peu lisible. Le SSIM global aide à comparer les sorties et varie avec le mouvement de tête. Pour ce profil Turbo, cet essai justifie le réglage Rapide à une étape.
+
+Les données du rendu historique de 5 s situent les raccords aux images 30 et 58 en numérotation commençant à 1. Les variations moyennes de luminance à ces raccords sont de 7,66 et 6,16 niveaux sur 255. Les autres transitions ont une médiane de 3,16 et un 95e centile de 9,34. La perte progressive de fidélité est aussi visible à l'intérieur des segments.
+
+[Comparaison et fichiers de preuve](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47565799850/artifacts/15951754040)
+
 ## Relevé sur le Xiaomi 14T Pro
 
 Dans **Réglages → Exporter les mesures**, l'application produit `KARMA-mesures.json` avec les 100 derniers relevés. Elle enregistre les durées, le RSS du processus échantillonné toutes les deux secondes, l'état thermique Android, la température de la batterie et les caractéristiques disponibles de la sortie. Les phases de génération vidéo et d'inférence native sont consignées séparément. La variation de charge en µAh est relevée si le capteur répond et que les relevés indiquent une session débranchée. Elle comprend la consommation de tout le téléphone. Les rapports contiennent chiffres et identifiants de tâche. Les photos, morceaux, textes et chemins de fichiers restent hors du rapport.
