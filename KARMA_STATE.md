@@ -1,5 +1,11 @@
 # KARMA VIDEO AI
 
+## Mesures locales — APK ARM64 2.3.11.1
+
+- [Rapport des mesures](docs/KARMA_MEASURES.md) et [APK signé](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47213172553/artifacts/15777569138).
+- [Vérification Android 16 en mode avion](https://github.com/noxdesire06-cloud/KARMA-VIDEO-AI/actions/runs/47213172662) réussie. Analyse audio en 198 ms, clip musical de 4 s exporté en 2,419 s et assemblage WAN de 80 images en 2,184 s sur émulateur.
+- **Réglages → Exporter les mesures** enregistre un rapport JSON. Les chiffres de génération réelle, de chauffe et d'autonomie sur le Xiaomi 14T Pro exigent un essai physique.
+
 ## Calage musical hors ligne — APK ARM64 2.2.8.1
 
 - KARMA décode localement le morceau et détecte les accents d’intensité sur des fenêtres de 25 ms. Cette analyse s’applique aux morceaux de trois minutes maximum. Le storyboard rapproche les coupes des accents détectés et conserve les repères saisis manuellement.
