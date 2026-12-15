@@ -1,0 +1,33 @@
+name: Genesis recovered pose timeline
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-pose-timeline.yml']
+permissions:
+  contents: read
+jobs:
+  pose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test recovered pose interpolation in isolated project
+        run: |
+          set -euxo pipefail
+          mkdir -p probe/scripts probe/tests evidence
+          cp recovered/godot-animation/scripts/{MotionPlanner,KarmaPoseTimeline,PoseMapRenderer}.gd probe/scripts/
+          cp recovered/godot-animation/tests/test_pose_timeline.gd probe/tests/
+          printf '[application]\nconfig/name="Pose validation"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > probe/project.godot
+          curl -fL --retry 2 https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip -o /tmp/godot.zip
+          unzip /tmp/godot.zip -d /tmp
+          G=/tmp/Godot_v4.4.1-stable_linux.x86_64
+          timeout 90 "$G" --headless --path probe --editor --import --quit 2>&1 | tee evidence/import.log
+          timeout 60 "$G" --headless --path probe --script res://tests/test_pose_timeline.gd 2>&1 | tee evidence/timeline.log
+          grep -q KARMA_POSE_TIMELINE_OK evidence/timeline.log
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' evidence/*.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-pose-timeline-evidence
+          path: evidence/
+          retention-days: 7
