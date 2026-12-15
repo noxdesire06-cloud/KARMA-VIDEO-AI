@@ -1,0 +1,55 @@
+name: Genesis integrated offline candidate
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-offline-assembly.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: karma-native-candidate
+          run-id: 49634047725
+          github-token: ${{ github.token }}
+          path: native
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-python-runtime
+          run-id: 49634382349
+          github-token: ${{ github.token }}
+          path: python
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-windows-media
+          run-id: 49635023705
+          github-token: ${{ github.token }}
+          path: media
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Expand-Archive native/KARMA-native-candidate.zip package
+          Expand-Archive python/runtime.zip python-expanded
+          Copy-Item python-expanded/runtime/* package/runtime -Recurse -Force
+          Copy-Item media/* package/engines -Recurse -Force
+          Copy-Item genesis/cpu_*.py package/ -Force
+          $c=Get-Content package/local_config.json -Raw | ConvertFrom-Json
+          $c.piper='engines/piper/piper.exe'
+          $c | ConvertTo-Json | Set-Content package/local_config.json -Encoding ascii
+          & package/runtime/python.exe -c "import tkinter,PIL"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & package/runtime/python.exe -m unittest discover -s genesis -p "test_cpu_*.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($key in @('llama','diffusion','ffmpeg','piper')) {
+            if (!(Test-Path (Join-Path package $c.$key))) { throw "Missing $key" }
+          }
+          'Integrated executable candidate. Model weights absent; no full rendering or Windows 8.1 acceptance. Redistribution review pending.' | Set-Content package/STATUS.txt
+          Compress-Archive -Path package/* -DestinationPath KARMA-integrated-candidate.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: karma-integrated-candidate
+          path: KARMA-integrated-candidate.zip
