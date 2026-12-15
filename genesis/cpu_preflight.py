@@ -16,6 +16,11 @@ def inspect(config,output):
         values={l.split(":")[0]:int(l.split()[1])*1024 for l in Path("/proc/meminfo").read_text().splitlines() if l.startswith(("MemTotal:","MemAvailable:"))}
         result.update(total_ram_bytes=values.get("MemTotal"),available_ram_bytes=values.get("MemAvailable"))
     result["status"]="blocked_missing_files" if result["missing"] else "preflight_only"
+    result["cpu_threads_requested"]=config.get("cpu_threads")
+    threads=config.get("cpu_threads")
+    if threads is not None and (type(threads) is not int or not 1<=threads<=(os.cpu_count() or 1)):
+        result["status"]="blocked_invalid_thread_budget"
+    result["windows_81_runtime_verified"]=False
     result["quality_downgrade"]=False
     result["hardware_acceptance"]="requires_real_render"
     return result
