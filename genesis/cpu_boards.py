@@ -4,7 +4,7 @@ from PIL import Image,ImageOps
 
 def boards(directory,columns=4,rows=3):
     root=Path(directory)
-    frames=sorted(root.glob("frame_*.png"))
+    frames=sorted(p for p in root.glob("frame_*.png") if p.stem[6:].isdigit())
     if not frames:raise ValueError("No generated drawings")
     if not 1<=columns<=8 or not 1<=rows<=8:raise ValueError("Invalid grid")
     outputs=[]
