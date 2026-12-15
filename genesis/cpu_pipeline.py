@@ -5,6 +5,7 @@ from cpu_story import compile_story
 from cpu_sequence import produce
 from cpu_boards import boards
 from cpu_dialogue import dialogue
+from cpu_artistic_review import inspect_sequence
 
 def create(story,root,config,reference=None,seconds=5,fps=24):
     root=Path(root)
@@ -27,6 +28,8 @@ def create(story,root,config,reference=None,seconds=5,fps=24):
     result=produce(plan,root,config["diffusion"],config["image_model"],config["ffmpeg"],reference)
     result["boards"]=[str(p) for p in boards(root)]
     result["artistic_validation"]="pending"
+    if list(root.glob("frame_*.png")):
+        result["drawing_evidence"]=inspect_sequence(root)
     if plan["dialogues"]:
         result["audio"]=dialogue(plan["dialogues"],root,config["piper"],config["voice"],config["ffmpeg"],result["video"],fps,len(plan["frames"]))
         result["audio_validation"]="technical_only"
