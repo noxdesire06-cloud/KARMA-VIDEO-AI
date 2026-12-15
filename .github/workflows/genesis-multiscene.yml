@@ -1,0 +1,72 @@
+name: Genesis automatic multiscene production
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-multiscene.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  produce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-structured-scenes
+          run-id: 49542248820
+          github-token: ${{ github.token }}
+          path: plan
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-diffusion-linux
+          run-id: 49530190960
+          github-token: ${{ github.token }}
+          path: engine
+      - name: Produce illustrated scenes and French dialogue
+        run: |
+          set -euxo pipefail
+          mkdir -p unpack evidence
+          tar -xzf "$(find engine -name '*.tar.gz' -print -quit)" -C unpack
+          SD=$(find unpack -type f -name sd-cli -print -quit)
+          test -n "$SD"
+          chmod +x "$SD"
+          export LD_LIBRARY_PATH="$(dirname "$SD"):${LD_LIBRARY_PATH:-}"
+          export SD
+          curl -fL --retry 2 https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors -o model.safetensors
+          curl -fL --retry 2 https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx -o voice.onnx
+          curl -fL --retry 2 https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx.json -o voice.onnx.json
+          python -m venv .venv
+          .venv/bin/pip install piper-tts pillow
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          cp plan/scenes.json evidence/
+          .venv/bin/python - <<'PY'
+          import json, os, subprocess as sp
+          from pathlib import Path
+          from PIL import Image, ImageStat
+          def run(args, **kw): sp.run(args, check=True, **kw)
+          scenes=json.load(open("plan/scenes.json"))
+          clips=[]
+          for s in scenes:
+              base=Path("evidence")/("scene_%02d"%s["id"])
+              png=str(base)+".png"; wav=str(base)+".wav"; mp4=str(base)+".mp4"
+              run([os.environ["SD"],"-m","model.safetensors","-p",s["prompt"]+", cinematic graphic novel, detailed ink illustration","-W","512","-H","512","--steps","12","--seed","42","-o",png])
+              im=Image.open(png).convert("RGB")
+              assert im.size==(512,512) and max(ImageStat.Stat(im).stddev)>10
+              run([".venv/bin/python","-m","piper","-m","voice.onnx","-f",wav],input=s["dialogue"]+"\n",text=True)
+              run(["ffmpeg","-v","error","-loop","1","-framerate","24","-i",png,"-i",wav,"-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-shortest",mp4])
+              clips.append(Path(mp4).name)
+          Path("evidence/concat.txt").write_text("".join("file '"+x+"'\n" for x in clips))
+          run(["ffmpeg","-v","error","-f","concat","-safe","0","-i","evidence/concat.txt","-c","copy","evidence/story.mp4"])
+          with open("evidence/metadata.json","w") as f:
+              run(["ffprobe","-v","error","-show_streams","-show_format","-of","json","evidence/story.mp4"],stdout=f)
+          m=json.load(open("evidence/metadata.json"))
+          assert {s["codec_type"] for s in m["streams"]}=={"audio","video"}
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-multiscene-evidence
+          path: evidence/
+          retention-days: 7
