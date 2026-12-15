@@ -27,5 +27,18 @@
   "target_ram_gib": 4,
   "disk_weights_default": false,
   "acceptance": "blocked_pending_lower_memory_backend_and_visual_validation",
-  "quality_downgrade": false
+  "quality_downgrade": false,
+  "constrained_q8": {
+    "run_id": 49638836247,
+    "platform": "Linux CI",
+    "memory_max_mib": 2560,
+    "swap_max_mib": 8192,
+    "peak_rss_kib": 4405288,
+    "elapsed_seconds": 929.35,
+    "drawings": 2,
+    "exit_status": 0,
+    "windows_81_verified": false,
+    "artistic_review": false,
+    "scope": "Configured cgroup limit; actual cgroup peak not recorded; RSS is not proof of target compatibility."
+  }
 }
