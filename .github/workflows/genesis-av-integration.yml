@@ -1,0 +1,52 @@
+name: Genesis audiovisual integration
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-av-integration.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  integrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-illustration-evidence
+          run-id: 49532486107
+          github-token: ${{ github.token }}
+          path: image
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-french-voice
+          run-id: 49533700672
+          github-token: ${{ github.token }}
+          path: voice
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-narrative-evidence
+          run-id: 49532357877
+          github-token: ${{ github.token }}
+          path: narrative
+      - name: Assemble actual generated assets
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          mkdir -p evidence
+          cp narrative/scenario.txt evidence/
+          ffmpeg -v error -loop 1 -framerate 24 -i image/enki.png -i voice/dialogue.wav -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest evidence/enki-audio-preview.mp4
+          ffprobe -v error -show_streams -show_format -of json evidence/enki-audio-preview.mp4 > evidence/metadata.json
+          python - <<'PY'
+          import json
+          m=json.load(open("evidence/metadata.json"))
+          assert {s["codec_type"] for s in m["streams"]}=={"video","audio"}
+          assert float(m["format"]["duration"])>1
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-av-preview
+          path: evidence/
+          retention-days: 7
