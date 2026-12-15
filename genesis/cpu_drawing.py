@@ -2,7 +2,7 @@
 import subprocess
 from pathlib import Path
 
-def draw(executable, model, prompt, output, *, width=512, height=512, steps=20, seed=42, reference=None, strength=0.65):
+def draw(executable, model, prompt, output, *, width=512, height=512, steps=20, seed=42, reference=None, strength=0.65, disk_weights=False):
     executable,model,output=map(Path,(executable,model,output))
     if not executable.is_file() or not model.is_file():
         raise FileNotFoundError("Local executable and model required")
@@ -26,6 +26,10 @@ def draw(executable, model, prompt, output, *, width=512, height=512, steps=20, 
         cmd.append("--vae-tiling")
     if "--auto-fit" in help_text:
         cmd.extend(["--auto-fit","off"])
+    if disk_weights:
+        if "--params-backend" not in help_text:
+            raise RuntimeError("Disk parameter backend unavailable")
+        cmd.extend(["--params-backend","diffusion=disk,clip=cpu"])
     if reference is not None:
         reference=Path(reference)
         if not reference.is_file(): raise FileNotFoundError(reference)
