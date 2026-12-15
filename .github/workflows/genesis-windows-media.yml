@@ -1,0 +1,34 @@
+name: Genesis Windows media dependencies
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-windows-media.yml']
+jobs:
+  media:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory package
+          curl.exe -fL --retry 2 https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-7.1.1-essentials_build.zip -o ffmpeg.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive ffmpeg.zip ffmpeg
+          $ff=Get-ChildItem ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item "$($ff.DirectoryName)/*" package
+          Get-ChildItem ffmpeg -Recurse -Filter LICENSE* | Copy-Item -Destination package
+          curl.exe -fL --retry 2 https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip -o piper.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive piper.zip piper
+          $p=Get-ChildItem piper -Recurse -Filter piper.exe | Select-Object -First 1
+          Copy-Item $p.DirectoryName package/piper -Recurse
+          & package/ffmpeg.exe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & package/piper/piper.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash ffmpeg.zip,piper.zip | ConvertTo-Json | Set-Content package/source-checksums.json
+          'Modern Windows smoke test only. Verify legacy compatibility and redistribution licenses before release.' | Set-Content package/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-windows-media
+          path: package
