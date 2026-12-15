@@ -1,0 +1,78 @@
+name: Genesis illustrated scene integration
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-illustrated-scene.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scene:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-illustration-evidence
+          run-id: 49532486107
+          github-token: ${{ github.token }}
+          path: image
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-french-voice
+          run-id: 49533700672
+          github-token: ${{ github.token }}
+          path: voice
+      - name: Render illustrated scene
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri ffmpeg
+          curl -fL --retry 2 https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip -o /tmp/godot.zip
+          unzip /tmp/godot.zip -d /tmp
+          mkdir -p scene evidence frames
+          cp image/enki.png voice/audio.json scene/
+          printf '[application]\nconfig/name="Genesis illustrated scene"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > scene/project.godot
+          cat > scene/render.gd <<'GD'
+          extends SceneTree
+          func _initialize():
+              call_deferred("render_scene")
+          func render_scene():
+              var data = JSON.parse_string(FileAccess.get_file_as_string("res://audio.json"))
+              var image = Image.load_from_file("res://enki.png")
+              var vp = SubViewport.new()
+              vp.size = Vector2i(512,512)
+              vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+              root.add_child(vp)
+              var sprite = Sprite2D.new()
+              sprite.texture = ImageTexture.create_from_image(image)
+              sprite.position = Vector2(256,256)
+              vp.add_child(sprite)
+              var track = data["amplitude_track"]
+              for i in range(track.size()):
+                  var t = float(i)/max(1,track.size()-1)
+                  sprite.scale = Vector2.ONE * (1.02+0.06*t)
+                  sprite.position = Vector2(256+4*sin(t*PI),256)
+                  sprite.modulate = Color(1.0,1.0,1.0-0.03*clampf(float(track[i])*4,0,1))
+                  await RenderingServer.frame_post_draw
+                  var frame = vp.get_texture().get_image()
+                  if frame.save_png("res://../frames/frame_%05d.png" % i) != OK:
+                      quit(1)
+                      return
+              quit()
+          GD
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a /tmp/Godot_v4.4.1-stable_linux.x86_64 --path scene --audio-driver Dummy --rendering-method gl_compatibility --script res://render.gd 2>&1 | tee evidence/render.log
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' evidence/render.log; then exit 1; fi
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          assert len(list(Path("frames").glob("frame_*.png")))==len(json.load(open("voice/audio.json"))["amplitude_track"])
+          PY
+          ffmpeg -v error -framerate 24 -i frames/frame_%05d.png -i voice/dialogue.wav -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest evidence/scene.mp4
+          ffprobe -v error -show_streams -show_format -of json evidence/scene.mp4 > evidence/metadata.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-illustrated-scene
+          path: evidence/
+          retention-days: 7
