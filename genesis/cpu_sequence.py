@@ -36,10 +36,12 @@ def produce(plan,root,exe,model,ffmpeg,reference=None):
         if h in seen: raise RuntimeError("Repeated drawing")
         seen.add(h)
         timings.append({"frame":i,"seconds":time.monotonic()-started,"reused":reused,"pixel_sha256":h})
-        (root/"progress.json").write_text(json.dumps(timings,indent=2),encoding="utf-8")
+        progress=root/"progress.tmp"
+        progress.write_text(json.dumps(timings,indent=2),encoding="utf-8")
+        progress.replace(root/"progress.json")
     video=root/"animation.mp4"
     seal=root/"video_seal.json"
-    expected={"frames":sorted(seen),"fps":fps}
+    expected={"frames":[item["pixel_sha256"] for item in timings],"fps":fps}
     if video.exists():
         if not seal.exists():raise RuntimeError("Unsealed existing video; preserve for inspection")
         record=json.loads(seal.read_text(encoding="utf-8"))
