@@ -1,0 +1,29 @@
+name: Genesis legacy Python runtime
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-legacy-python.yml']
+jobs:
+  runtime:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $source=python -c "import sys; print(sys.base_prefix)"
+          Copy-Item $source runtime -Recurse
+          & runtime/python.exe -c "import sys,tkinter,PIL; print(sys.version,tkinter.TkVersion,PIL.__version__)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & runtime/python.exe -m unittest discover -s genesis -p "test_cpu_*.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'Python 3.12 candidate; copied runtime tested on modern Windows only, legacy OS not certified.' | Set-Content runtime/KARMA_STATUS.txt
+          Compress-Archive -Path runtime -DestinationPath runtime.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-python-runtime
+          path: runtime.zip
