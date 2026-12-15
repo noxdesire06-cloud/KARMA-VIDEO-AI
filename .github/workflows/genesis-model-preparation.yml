@@ -1,0 +1,40 @@
+name: Genesis local model preparation
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-model-preparation.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-diffusion-linux
+          run-id: 49530190960
+          github-token: ${{ github.token }}
+          path: engine
+      - run: |
+          set -euxo pipefail
+          mkdir -p unpack models
+          tar -xf "$(find engine -name '*.tar.gz' -print -quit)" -C unpack
+          SD="$(realpath "$(find unpack -name sd-cli -type f -print -quit)")"
+          export LD_LIBRARY_PATH="$(dirname "$SD"):${LD_LIBRARY_PATH:-}"
+          curl -fL --retry 3 https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors -o source.safetensors
+          "$SD" --mode convert -m source.safetensors --type q8_0 -o models/drawing.gguf
+          curl -fL --retry 3 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o models/language.gguf
+          for suffix in onnx onnx.json; do
+            curl -fL --retry 3 "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.$suffix" -o "models/fr_FR-siwis-medium.$suffix"
+          done
+          sha256sum models/* > models.sha256
+          printf '%s\n' 'Private evaluation only; model licenses and redistribution obligations require review. Q8 visual quality and 4GB compatibility not certified.' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-model-candidate
+          path: |
+            models.sha256
+            STATUS.txt
+          retention-days: 7
