@@ -1,0 +1,46 @@
+name: Genesis assembled Windows candidate
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-windows-assembly.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-windows-diffusion
+          run-id: 49631605961
+          github-token: ${{ github.token }}
+          path: native/diffusion
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-windows-llama
+          run-id: 49631605961
+          github-token: ${{ github.token }}
+          path: native/llama
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package/engines/diffusion,package/engines/llama,package/models,package/runtime
+          Copy-Item native/diffusion/package/* package/engines/diffusion -Recurse
+          Copy-Item native/llama/package/* package/engines/llama -Recurse
+          Copy-Item genesis/cpu_*.py package/
+          Copy-Item genesis/START_KARMA.cmd,genesis/FINAL_ACCEPTANCE.md package/
+          $config=Get-Content genesis/local_config.example.json -Raw | ConvertFrom-Json
+          $config.diffusion='engines/diffusion/sd-cli.exe'
+          $config.llama='engines/llama/llama-cli.exe'
+          $config | ConvertTo-Json | Set-Content package/local_config.json -Encoding ascii
+          & package/engines/diffusion/sd-cli.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & package/engines/llama/llama-cli.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'Candidate only: models, Python runtime, FFmpeg and Piper not yet bundled. Windows 8.1 unverified.' | Set-Content package/STATUS.txt
+          Compress-Archive -Path package/* -DestinationPath KARMA-native-candidate.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: karma-native-candidate
+          path: KARMA-native-candidate.zip
