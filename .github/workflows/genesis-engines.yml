@@ -1,0 +1,57 @@
+name: Genesis engine installation
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-engines.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engines:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [godot, llama, diffusion, piper, media]
+    steps:
+      - name: Install and verify
+        shell: bash
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euxo pipefail
+          case "$ENGINE" in
+            godot)
+              curl -fL --retry 2 https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip -o godot.zip
+              unzip godot.zip
+              ./Godot_v4.4.1-stable_linux.x86_64 --headless --version
+              ;;
+            llama)
+              git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+              git -C llama.cpp rev-parse HEAD
+              cmake -S llama.cpp -B llama.cpp/build -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DGGML_NATIVE=OFF
+              cmake --build llama.cpp/build --target llama-server -j 2
+              llama.cpp/build/bin/llama-server --version
+              ;;
+            diffusion)
+              git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp.git
+              git -C stable-diffusion.cpp rev-parse HEAD
+              cmake -S stable-diffusion.cpp -B stable-diffusion.cpp/build
+              cmake --build stable-diffusion.cpp/build -j 2
+              stable-diffusion.cpp/build/bin/sd-cli --help
+              ;;
+            piper)
+              python -m venv .venv
+              .venv/bin/pip install piper-tts
+              .venv/bin/python -m piper --help
+              .venv/bin/pip freeze
+              ;;
+            media)
+              sudo apt-get update
+              sudo apt-get install -y ffmpeg espeak-ng
+              ffmpeg -version
+              ffprobe -version
+              espeak-ng --version
+              ;;
+          esac
