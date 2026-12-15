@@ -21,7 +21,7 @@ class PipelineTests(unittest.TestCase):
             root=Path(d)/"job"
             config=dict(llama="l",language_model="lm",diffusion="sd",image_model="im",ffmpeg="ff",piper="p",voice="v")
             plan=dict(fps=24,frames=["a","b"],dialogues=[dict(start_frame=0,text="Bonjour")])
-            with patch("cpu_pipeline.compile_story",return_value=plan),patch("cpu_pipeline.produce",return_value={"video":"silent.mp4"}),patch("cpu_pipeline.boards",return_value=[]),patch("cpu_pipeline.dialogue",return_value={"video":"spoken.mp4"}) as audio:
+            with patch("cpu_pipeline.prepare_dialogue"),patch("cpu_pipeline.compile_story",return_value=plan),patch("cpu_pipeline.produce",return_value={"video":"silent.mp4"}),patch("cpu_pipeline.boards",return_value=[]),patch("cpu_pipeline.dialogue",return_value={"video":"spoken.mp4"}) as audio:
                 result=create("story",root,config)
                 self.assertEqual(result["audio"]["video"],"spoken.mp4")
                 self.assertEqual(result["artistic_validation"],"pending")
