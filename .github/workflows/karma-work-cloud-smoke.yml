@@ -1,0 +1,42 @@
+name: KARMA WORK cloud smoke
+on:
+  workflow_dispatch:
+    inputs:
+      approved:
+        description: Confirm free runner allowance and approved free model privacy terms
+        required: true
+        type: boolean
+      version:
+        description: Exact reviewed opencode-ai npm version
+        required: true
+        type: string
+      model:
+        description: Approved free OpenCode model identifier
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: karma-work-cloud-smoke
+  cancel-in-progress: false
+jobs:
+  smoke:
+    if: inputs.approved == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VERSION: ${{ inputs.version }}
+      MODEL: ${{ inputs.model }}
+    steps:
+      - name: Install reviewed engine and run isolated synthetic task
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$MODEL" =~ ^opencode/[a-zA-Z0-9._-]+-free$ ]]
+          npm install --prefix "$RUNNER_TEMP/karma-engine" "opencode-ai@$VERSION"
+          mkdir "$RUNNER_TEMP/karma-synthetic"
+          cd "$RUNNER_TEMP/karma-synthetic"
+          export OPENCODE_CONFIG_CONTENT='{"permission":{"bash":"deny","external_directory":"deny","webfetch":"deny","edit":"allow"}}'
+          timeout 180 "$RUNNER_TEMP/karma-engine/node_modules/.bin/opencode" run --model "$MODEL" 'Create only calc.py containing a Python function add(a,b) returning their sum. Do not execute commands.'
+          test -f calc.py
+          python -I -c 'import ast; p=ast.parse(open("calc.py").read()); assert len(p.body)==1; f=p.body[0]; assert isinstance(f,ast.FunctionDef) and f.name=="add" and len(f.body)==1 and isinstance(f.body[0],ast.Return) and isinstance(f.body[0].value,ast.BinOp) and isinstance(f.body[0].value.op,ast.Add); assert all(isinstance(n,(ast.Module,ast.FunctionDef,ast.arguments,ast.arg,ast.Return,ast.BinOp,ast.Add,ast.Name,ast.Load)) for n in ast.walk(p)); ns={}; exec(compile(p,"calc.py","exec"),ns); assert ns["add"](2,3)==5 and ns["add"](-2,2)==0'
