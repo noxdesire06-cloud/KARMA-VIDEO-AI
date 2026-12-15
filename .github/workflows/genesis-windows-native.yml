@@ -1,0 +1,45 @@
+name: Genesis portable Windows native engines
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-windows-native.yml']
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [diffusion, llama]
+    steps:
+      - shell: pwsh
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:ENGINE -eq 'diffusion') {
+            git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp.git source
+          } else {
+            git clone --depth 1 --recursive https://github.com/ggml-org/llama.cpp.git source
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S source -B build -A x64 -DGGML_NATIVE=OFF -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX_VNNI=OFF -DGGML_CUDA=OFF -DGGML_VULKAN=OFF -DCMAKE_SYSTEM_VERSION=8.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:ENGINE -eq 'diffusion') { $target='sd-cli' } else { $target='llama-cli' }
+          cmake --build build --config Release --target $target --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe=Get-ChildItem build -Recurse -Filter "$target.exe" | Select-Object -First 1
+          if (!$exe) { throw 'Native executable missing' }
+          & $exe.FullName --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory package
+          Copy-Item "$($exe.DirectoryName)/*" package -Recurse
+          git -C source rev-parse HEAD | Set-Content package/revision.txt
+          'Modern Windows smoke test only. Windows 8.1 and Haswell runtime not verified.' | Set-Content package/STATUS.txt
+          Get-ChildItem package -Recurse -File | Get-FileHash -Algorithm SHA256 | ConvertTo-Json | Set-Content checksums.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-windows-${{ matrix.engine }}
+          path: |
+            package
+            checksums.json
