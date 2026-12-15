@@ -17,6 +17,8 @@ def draw(executable, model, prompt, output, *, width=512, height=512, steps=20, 
     temporary=output.with_name(output.stem+".partial.png")
     if temporary.exists(): raise FileExistsError(temporary)
     cmd=[str(executable.resolve()),"-m",str(model.resolve()),"--backend","cpu","-p",prompt,"-W",str(width),"-H",str(height),"--steps",str(steps),"--seed",str(seed),"-o",str(temporary.resolve())]
+    if "--negative-prompt" in help_text:
+        cmd.extend(["--negative-prompt","inconsistent facial features, malformed hands, extra limbs, duplicate character, blurry linework, text, watermark, distorted anatomy"])
     # Use verified memory-management flags, without changing resolution or steps.
     if "--mmap" in help_text:
         cmd.append("--mmap")
