@@ -63,6 +63,22 @@ jobs:
           test "$(sha256sum evidence/frame_*.png | cut -d' ' -f1 | sort -u | wc -l)" -eq 24
           ffmpeg -v error -framerate 24 -i evidence/frame_%03d.png -c:v libx264 -pix_fmt yuv420p evidence/probe.mp4
           ffprobe -v error -show_streams evidence/probe.mp4 > evidence/video.txt
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          frames = sorted(Path("evidence").glob("frame_*.png"))
+          centers = []
+          for f in frames:
+              rgb = subprocess.check_output(["ffmpeg","-v","error","-i",str(f),"-f","rawvideo","-pix_fmt","rgb24","-"])
+              assert len(rgb)==640*360*3
+              xs = [i//3%640 for i in range(0,len(rgb),3) if rgb[i]>180 and 130<rgb[i+1]<220 and 60<rgb[i+2]<150]
+              assert len(xs)>500, f"missing body: {f}"
+              centers.append(sum(xs)/len(xs))
+          assert all(12 < b-a < 24 for a,b in zip(centers,centers[1:])), centers
+          meta=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-count_frames","-show_streams","-of","json","evidence/probe.mp4"]))["streams"][0]
+          assert (meta["width"],meta["height"],int(meta["nb_read_frames"]))==(640,360,24)
+          Path("evidence/quality.json").write_text(json.dumps({"body_centers":centers,"video_frames":24,"scope":"synthetic geometry only"},indent=2))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
