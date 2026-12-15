@@ -14,9 +14,13 @@ def main():
     tk.Label(app,textvariable=reference,wraplength=450).pack()
     tk.Label(app,textvariable=status,wraplength=450).pack()
     events=queue.Queue()
+    resume=tk.StringVar()
+    tk.Button(app,text="Reprendre une production",command=lambda:resume.set(filedialog.askdirectory())).pack()
+    tk.Label(app,textvariable=resume,wraplength=450).pack()
     def start():
         brief=story.get("1.0","end").strip()
-        if not brief:return messagebox.showerror("KARMA","Saisis une histoire.")
+        selected=resume.get()
+        if not brief and not selected:return messagebox.showerror("KARMA","Saisis une histoire.")
         ref=reference.get() or None
         button.config(state="disabled");status.set("Diagnostic et production locale…")
         def worker():
@@ -25,8 +29,13 @@ def main():
                 config=json.loads((base/"local_config.json").read_text(encoding="utf-8"))
                 report=inspect(config,base)
                 if report["missing"]:raise RuntimeError("Fichiers manquants : "+", ".join(report["missing"]))
-                root=base/"productions"/datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-                result=create(brief,root,config,ref)
+                if selected:
+                    root=Path(selected)
+                    saved=json.loads((root/"pipeline_request.json").read_text(encoding="utf-8"))
+                    result=create(saved["story"],root,config,saved["reference"],saved["seconds"],saved["fps"])
+                else:
+                    root=base/"productions"/datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                    result=create(brief,root,config,ref)
                 events.put("Production technique : "+str(root)+" ; validation artistique requise.")
             except Exception as e:events.put("Production interrompue : "+str(e))
         threading.Thread(target=worker,daemon=True).start()
