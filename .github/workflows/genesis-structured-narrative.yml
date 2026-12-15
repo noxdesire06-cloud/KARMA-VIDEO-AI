@@ -1,0 +1,51 @@
+name: Genesis structured narrative inference
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-structured-narrative.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  narrative:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-llama-linux
+          run-id: 49530190960
+          github-token: ${{ github.token }}
+          path: engine
+      - name: Generate and validate real scene plan
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence unpack
+          archive=$(find engine -name '*.tar.gz' -print -quit)
+          test -n "$archive"
+          tar -xzf "$archive" -C unpack
+          server=$(find unpack -type f -name llama-server -print -quit)
+          test -n "$server"
+          chmod +x "$server"
+          export LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}"
+          curl -fL --retry 2 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o model.gguf
+          sha256sum model.gguf > evidence/model.sha256
+          "$server" -m model.gguf -c 2048 -t 4 --host 127.0.0.1 --port 8080 > evidence/server.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do if curl -fs http://127.0.0.1:8080/health; then break; fi; sleep 2; done
+          python - <<'PY'
+          import json, urllib.request
+          schema={"type":"object","properties":{"character":{"type":"string"},"scenes":{"type":"array","minItems":2,"maxItems":3,"items":{"type":"object","properties":{k:{"type":"string"} for k in ("visual","dialogue","action")},"required":["visual","dialogue","action"],"additionalProperties":False}}},"required":["character","scenes"],"additionalProperties":False}
+          body={"messages":[{"role":"user","content":"Écris une histoire originale en deux scènes sur le réveil d'Enki. Description physique constante du personnage, description visuelle détaillée en anglais, dialogue en français et action corporelle distincte pour chaque scène."}],"response_format":{"type":"json_object","schema":schema},"max_tokens":800,"temperature":0.3}
+          req=urllib.request.Request("http://127.0.0.1:8080/v1/chat/completions",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(req,timeout=240) as r: result=json.load(r)
+          with open("evidence/raw.json","w") as f: f.write(result["choices"][0]["message"]["content"])
+          PY
+          python genesis/scene_contract.py evidence/raw.json evidence/scenes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-structured-scenes
+          path: evidence/
+          retention-days: 7
