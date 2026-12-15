@@ -2,11 +2,11 @@ name: Genesis CPU adapter contract
 on:
   push:
     branches: [karma/genesis-engine-validation]
-    paths: ['genesis/cpu_*.py','genesis/test_cpu_*.py','.github/workflows/genesis-cpu-contract.yml']
+    paths: ['genesis/cpu_*.py','genesis/test_*.py','genesis/resource_*.py','.github/workflows/genesis-cpu-contract.yml']
 jobs:
   contract:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: python -m pip install pillow
-      - run: cd genesis && python -m unittest -v test_cpu_drawing test_cpu_pipeline
+      - run: cd genesis && python -m unittest discover -v -p 'test_*.py'
