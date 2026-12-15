@@ -18,17 +18,17 @@ def compile_story(story,exe,model,seconds=5,fps=24):
                     if isinstance(value,dict):return value
                 except ValueError:pass
         raise ValueError("No valid narrative JSON")
-    bible=ask("Return only JSON with character and setting strings, and a concise ordered action outline. Story: "+story)
-    if not all(isinstance(bible.get(k),str) and bible[k].strip() for k in ("character","setting","outline")):raise ValueError("Invalid character bible")
+    bible=ask("Return only JSON with character, setting, outline, style and continuity strings. Character: immutable facial features, hair, anatomy, costume and colors. Setting: fixed spatial landmarks and lighting. Outline: ordered physical actions. Style: detailed coherent graphic novel linework, shading and palette, respecting the requested style. Continuity: fixed proportions and props. Story: "+story)
+    if not all(isinstance(bible.get(k),str) and bible[k].strip() for k in ("character","setting","outline","style","continuity")):raise ValueError("Invalid character bible")
     frames=[]; total=seconds*fps
     while len(frames)<total:
         count=min(6,total-len(frames))
         context=json.dumps(bible,ensure_ascii=False)
         prev=frames[-1] if frames else "opening pose"
-        data=ask(f"Return only JSON object with frames array of exactly {count} distinct short English visual prompts. Each describes a successive tiny physical change, not camera movement alone. Frames {len(frames)} to {len(frames)+count-1} of {total}, {fps} fps. Canonical story: {context}. Previous drawing: {prev}")
+        data=ask(f"Return only JSON object with frames array of exactly {count} distinct short English visual prompts. Each describes a successive tiny physical change: joint position, gaze, expression, weight transfer and action phase as appropriate. Maintain facial identity, costume, spatial landmarks, lighting and linework. No camera movement alone. Avoid abrupt viewpoint changes unless the story explicitly cuts. Frames {len(frames)} to {len(frames)+count-1} of {total}, {fps} fps. Canonical story: {context}. Previous drawing: {prev}")
         batch=data.get("frames")
         if not isinstance(batch,list) or len(batch)!=count or any(not isinstance(p,str) or not p.strip() for p in batch):raise ValueError("Invalid drawing batch")
-        batch=[bible["character"]+", "+bible["setting"]+", "+p for p in batch]
+        batch=[", ".join([bible["character"],bible["setting"],bible["style"],bible["continuity"],p]) for p in batch]
         if len(set(frames+batch))!=len(frames)+len(batch):raise ValueError("Duplicate drawing prompts")
         frames.extend(batch)
     dialogue=ask("Return only JSON with a dialogues array. Each entry has integer start_frame and French text. Use short spoken lines fitting "+str(seconds)+" seconds; silence is allowed. Story: "+story)
