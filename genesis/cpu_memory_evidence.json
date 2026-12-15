@@ -16,6 +16,12 @@
       "quantization": "q8_0",
       "peak_rss_kib": 4404316,
       "elapsed_seconds": 933.05
+    },
+    {
+      "id": 49631369679,
+      "quantization": "q5_1",
+      "peak_rss_kib": 4322736,
+      "elapsed_seconds": 921.54
     }
   ],
   "target_ram_gib": 4,
