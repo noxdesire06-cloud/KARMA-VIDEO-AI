@@ -1,5 +1,6 @@
 """Offline dialogue synthesis and audio mux; no claim of phonetic lip sync."""
-import subprocess,wave
+import subprocess,wave,json,os
+from cpu_sequence import digest
 from pathlib import Path
 
 def dialogue(lines,root,piper,voice,ffmpeg,video,fps,frame_count):
@@ -12,8 +13,20 @@ def dialogue(lines,root,piper,voice,ffmpeg,video,fps,frame_count):
         start=line["start_frame"];text=line["text"]
         if not isinstance(start,int) or start<0 or start>=frame_count or not text.strip():raise ValueError("Invalid dialogue")
         target=root/("dialogue_%04d.wav"%i)
-        if target.exists():raise FileExistsError(target)
-        subprocess.run([str(Path(piper).resolve()),"--model",str(Path(voice).resolve()),"--output_file",str(target.resolve())],input=text.encode("utf-8"),check=True)
+        seal=target.with_suffix(".json")
+        request={"text":text,"voice":digest(voice),"start":start}
+        if target.exists():
+            if not seal.exists() or json.loads(seal.read_text(encoding="utf-8"))!={"request":request,"sha256":digest(target)}:
+                raise RuntimeError("Unverified existing dialogue")
+        else:
+            partial=target.with_suffix(".partial.wav")
+            if partial.exists():raise FileExistsError(partial)
+            subprocess.run([str(Path(piper).resolve()),"--model",str(Path(voice).resolve()),"--output_file",str(partial.resolve())],input=text.encode("utf-8"),check=True)
+            with wave.open(str(partial),"rb") as w:
+                if w.getnframes()==0:raise RuntimeError("Empty dialogue")
+            os.link(partial,target)
+            partial.unlink()
+            with seal.open("x",encoding="utf-8") as f:json.dump({"request":request,"sha256":digest(target)},f)
         with wave.open(str(target),"rb") as w:
             duration=w.getnframes()/w.getframerate()
         end=start/fps+duration
