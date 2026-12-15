@@ -4,7 +4,7 @@ from pathlib import Path
 from cpu_story import compile_story
 from cpu_sequence import produce
 from cpu_boards import boards
-from cpu_dialogue import dialogue
+from cpu_dialogue import dialogue, prepare_dialogue
 from cpu_artistic_review import inspect_sequence
 
 def create(story,root,config,reference=None,seconds=5,fps=24):
@@ -25,6 +25,8 @@ def create(story,root,config,reference=None,seconds=5,fps=24):
         temporary.write_text(json.dumps(plan,ensure_ascii=False),encoding="utf-8")
         temporary.replace(plan_path)
     if (root/"result.json").exists():raise FileExistsError("Production already completed; existing output preserved")
+    if plan["dialogues"]:
+        prepare_dialogue(plan["dialogues"],root,config["piper"],config["voice"],fps,len(plan["frames"]))
     result=produce(plan,root,config["diffusion"],config["image_model"],config["ffmpeg"],reference)
     result["boards"]=[str(p) for p in boards(root)]
     result["artistic_validation"]="pending"
