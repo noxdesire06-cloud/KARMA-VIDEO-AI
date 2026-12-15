@@ -1,0 +1,30 @@
+name: Genesis narrative inference
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-narrative.yml']
+permissions:
+  contents: read
+jobs:
+  inference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Build and run local model
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          git -C llama.cpp rev-parse HEAD > evidence/revision.txt
+          cmake -S llama.cpp -B llama.cpp/build -DLLAMA_BUILD_TESTS=OFF -DGGML_NATIVE=OFF
+          cmake --build llama.cpp/build --target llama-cli -j 2
+          curl -fL --retry 2 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o model.gguf
+          sha256sum model.gguf > evidence/model-sha256.txt
+          llama.cpp/build/bin/llama-cli -m model.gguf -c 2048 -t 4 -n 300 --single-turn -p "Raconte en français le réveil d'Enki en trois scènes avec actions et dialogues." > evidence/scenario.txt 2> evidence/inference.log
+          test -s evidence/scenario.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-narrative-evidence
+          path: evidence/
+          retention-days: 7
