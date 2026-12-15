@@ -36,11 +36,7 @@ jobs:
           sudo chmod 600 /mnt/karma.swap
           sudo mkswap /mnt/karma.swap
           sudo swapon /mnt/karma.swap
-          sudo mkdir /sys/fs/cgroup/karma-probe
-          echo 2684354560 | sudo tee /sys/fs/cgroup/karma-probe/memory.max
-          echo 8589934592 | sudo tee /sys/fs/cgroup/karma-probe/memory.swap.max
-          echo $ | sudo tee /sys/fs/cgroup/karma-probe/cgroup.procs
-          PYTHONPATH=genesis /usr/bin/time -v python - <<'PY' 2> >(tee evidence/timing.log >&2)
+          sudo systemd-run --scope -p MemoryMax=2560M -p MemorySwapMax=8G -- env "SD=$SD" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" "PYTHONPATH=$PWD/genesis" /usr/bin/time -v "$(command -v python)" - <<'PY' 2> >(tee evidence/timing.log >&2)
           import os
           from cpu_drawing import draw
           prompt="Detailed ink graphic novel, Enki, long dark curly hair, beard, ancient temple, golden light"
