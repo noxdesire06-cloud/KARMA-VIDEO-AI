@@ -20,6 +20,12 @@ def inspect(config,output):
     threads=config.get("cpu_threads")
     if threads is not None and (type(threads) is not int or not 1<=threads<=(os.cpu_count() or 1)):
         result["status"]="blocked_invalid_thread_budget"
+    # Empirical Linux probe, not a Windows guarantee or a model-specific prediction.
+    result["reference_probe_peak_bytes"]=4322736*1024
+    available=result.get("available_ram_bytes")
+    result["memory_warning"]=available is not None and available<result["reference_probe_peak_bytes"]
+    if result["memory_warning"]:
+        result["memory_warning_message"]="Available physical RAM is below the measured Q5 probe peak. Paging, severe slowdown or failure possible; no automatic quality reduction."
     result["windows_81_runtime_verified"]=False
     result["quality_downgrade"]=False
     result["hardware_acceptance"]="requires_real_render"
