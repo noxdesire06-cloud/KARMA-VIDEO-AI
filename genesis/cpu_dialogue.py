@@ -40,6 +40,16 @@ def dialogue(lines,root,piper,voice,ffmpeg,video,fps,frame_count):
         filters.append(f"[{i}:a]adelay={round(start*1000/fps)}:all=1[a{i}]")
     filters.append("".join(f"[a{i}]" for i in range(1,len(tracks)+1))+f"amix=inputs={len(tracks)}:normalize=0,apad[audio]")
     output=root/"animation_dialogue.mp4"
-    cmd.extend(["-filter_complex",";".join(filters),"-map","0:v:0","-map","[audio]","-c:v","copy","-c:a","aac","-shortest",str(output)])
-    subprocess.run(cmd,check=True)
+    seal=root/"dialogue_video_seal.json"
+    request={"video":digest(video),"tracks":[{"sha256":digest(p),"start":s} for p,s in tracks],"fps":fps}
+    if output.exists():
+        if not seal.exists() or json.loads(seal.read_text(encoding="utf-8"))!={"request":request,"sha256":digest(output)}:
+            raise RuntimeError("Unverified existing audiovisual export")
+    else:
+        partial=root/"animation_dialogue.partial.mp4"
+        cmd.extend(["-filter_complex",";".join(filters),"-map","0:v:0","-map","[audio]","-c:v","copy","-c:a","aac","-shortest",str(partial)])
+        subprocess.run(cmd,check=True)
+        os.link(partial,output)
+        partial.unlink()
+        with seal.open("x",encoding="utf-8") as f:json.dump({"request":request,"sha256":digest(output)},f)
     return {"video":str(output),"lip_sync":"not_validated","dialogues":len(tracks)}
