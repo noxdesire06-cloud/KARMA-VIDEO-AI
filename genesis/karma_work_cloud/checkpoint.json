@@ -1,0 +1,20 @@
+{
+  "project": "KARMA WORK",
+  "phase": "cloud-validation",
+  "repository": "noxdesire06-cloud/KARMA-VIDEO-AI",
+  "branch": "karma/work-cloud-validation",
+  "workflow": ".github/workflows/karma-work-cloud-smoke.yml",
+  "status": "blocked_before_live_execution",
+  "next": [
+    "verify runner spending limits",
+    "verify exact free model and engine version",
+    "enable authorized workflow dispatch",
+    "collect independent test evidence"
+  ],
+  "constraints": {
+    "additional_budget_eur": 0,
+    "production_changes": false,
+    "private_source_to_unapproved_provider": false
+  },
+  "live_engine_verified": false
+}
