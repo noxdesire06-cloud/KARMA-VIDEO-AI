@@ -10,6 +10,7 @@ jobs:
   assemble:
     runs-on: windows-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: karma-native-candidate
@@ -28,11 +29,11 @@ jobs:
           run-id: 49635023705
           github-token: ${{ github.token }}
           path: media
-      - uses: actions/checkout@v4
       - shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           Expand-Archive native/KARMA-native-candidate.zip package
+          New-Item -ItemType Directory -Force package/runtime,package/models | Out-Null
           Expand-Archive python/runtime.zip python-expanded
           Copy-Item python-expanded/runtime/* package/runtime -Recurse -Force
           Copy-Item media/* package/engines -Recurse -Force
