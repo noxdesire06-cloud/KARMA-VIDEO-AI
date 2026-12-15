@@ -19,7 +19,8 @@ jobs:
           mkdir -p unpack evidence
           tar -xf "$(find engine -name '*.tar.gz' -print -quit)" -C unpack
           find unpack -name sd-cli -type f -print
-          python -m pip install pillow
+          python -m venv "$PWD/.probe-venv"
+          "$PWD/.probe-venv/bin/python" -m pip install pillow
           curl -fL --retry 3 https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors -o model.safetensors
           sha256sum model.safetensors > evidence/model.sha256
       - run: |
@@ -36,7 +37,7 @@ jobs:
           sudo chmod 600 /mnt/karma.swap
           sudo mkswap /mnt/karma.swap
           sudo swapon /mnt/karma.swap
-          sudo systemd-run --scope -p MemoryMax=2560M -p MemorySwapMax=8G -- env "SD=$SD" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" "PYTHONPATH=$PWD/genesis" /usr/bin/time -v "$(command -v python)" - <<'PY' 2> >(tee evidence/timing.log >&2)
+          sudo systemd-run --scope -p MemoryMax=2560M -p MemorySwapMax=8G -- env "SD=$SD" "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" "PYTHONPATH=$PWD/genesis" /usr/bin/time -v "$PWD/.probe-venv/bin/python" - <<'PY' 2> >(tee evidence/timing.log >&2)
           import os
           from cpu_drawing import draw
           prompt="Detailed ink graphic novel, Enki, long dark curly hair, beard, ancient temple, golden light"
