@@ -8,8 +8,22 @@ from cpu_dialogue import dialogue
 
 def create(story,root,config,reference=None,seconds=5,fps=24):
     root=Path(root)
-    root.mkdir(parents=True,exist_ok=False)
-    plan=compile_story(story,config["llama"],config["language_model"],seconds,fps)
+    root.mkdir(parents=True,exist_ok=True)
+    request={"story":story,"reference":str(Path(reference).resolve()) if reference else None,"seconds":seconds,"fps":fps,"config":config}
+    marker=root/"pipeline_request.json"
+    if marker.exists():
+        if json.loads(marker.read_text(encoding="utf-8"))!=request:raise ValueError("Cannot resume a different request")
+    else:
+        with marker.open("x",encoding="utf-8") as f:json.dump(request,f,ensure_ascii=False)
+    plan_path=root/"story_plan.json"
+    if plan_path.exists():
+        plan=json.loads(plan_path.read_text(encoding="utf-8"))
+    else:
+        plan=compile_story(story,config["llama"],config["language_model"],seconds,fps)
+        temporary=root/"story_plan.tmp"
+        temporary.write_text(json.dumps(plan,ensure_ascii=False),encoding="utf-8")
+        temporary.replace(plan_path)
+    if (root/"result.json").exists():raise FileExistsError("Production already completed; existing output preserved")
     result=produce(plan,root,config["diffusion"],config["image_model"],config["ffmpeg"],reference)
     result["boards"]=[str(p) for p in boards(root)]
     result["artistic_validation"]="pending"
