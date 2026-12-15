@@ -27,3 +27,25 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(result["artistic_validation"],"pending")
                 audio.assert_called_once()
                 self.assertTrue((root/"result.json").exists())
+
+    def test_board_resume_and_tamper(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            Image.new("RGB",(64,64),"red").save(root/"frame_000000.png")
+            first=boards(root,2,2)
+            self.assertEqual(first,boards(root,2,2))
+            Image.new("RGB",(64,64),"blue").save(root/"frame_000000.png")
+            with self.assertRaises(RuntimeError):boards(root,2,2)
+
+    def test_interrupted_story_is_not_regenerated(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"job"
+            config=dict(llama="l",language_model="lm",diffusion="sd",image_model="im",ffmpeg="ff",piper="p",voice="v")
+            plan=dict(fps=24,frames=["a","b"],dialogues=[])
+            with patch("cpu_pipeline.compile_story",return_value=plan) as compile,patch("cpu_pipeline.produce",side_effect=RuntimeError("interrupted")):
+                with self.assertRaises(RuntimeError):create("story",root,config)
+                compile.assert_called_once()
+            with patch("cpu_pipeline.compile_story") as compile,patch("cpu_pipeline.produce",return_value={"video":"silent.mp4"}),patch("cpu_pipeline.boards",return_value=[]):
+                create("story",root,config)
+                compile.assert_not_called()
+                with self.assertRaises(ValueError):create("different",root,config)
