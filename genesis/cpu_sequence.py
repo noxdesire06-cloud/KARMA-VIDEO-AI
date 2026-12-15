@@ -20,6 +20,8 @@ def produce(plan,root,exe,model,ffmpeg,reference=None):
     import time
     from PIL import Image,ImageStat
     timings=[]
+    checkpoint=root/"progress.json"
+    previous=json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.exists() else []
     for i,prompt in enumerate(frames):
         out=root/("frame_%06d.png"%i)
         started=time.monotonic()
@@ -33,11 +35,13 @@ def produce(plan,root,exe,model,ffmpeg,reference=None):
             rgb=im.convert("RGB")
             if rgb.size!=(512,512) or max(ImageStat.Stat(rgb).stddev)<5:raise RuntimeError("Invalid cached drawing")
             h=hashlib.sha256(rgb.tobytes()).hexdigest()
+        if i<len(previous) and (not reused or previous[i]["pixel_sha256"]!=h):
+            raise RuntimeError("Previously verified drawing changed or missing")
         if h in seen: raise RuntimeError("Repeated drawing")
         seen.add(h)
         timings.append({"frame":i,"seconds":time.monotonic()-started,"reused":reused,"pixel_sha256":h})
         progress=root/"progress.tmp"
-        progress.write_text(json.dumps(timings,indent=2),encoding="utf-8")
+        progress.write_text(json.dumps(timings+previous[len(timings):],indent=2),encoding="utf-8")
         progress.replace(root/"progress.json")
     video=root/"animation.mp4"
     seal=root/"video_seal.json"
