@@ -1,0 +1,55 @@
+name: Genesis Q8 constrained memory probe
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-cpu-memory-limit.yml']
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-diffusion-linux
+          run-id: 49530190960
+          github-token: ${{ github.token }}
+          path: engine
+      - run: |
+          mkdir -p unpack evidence
+          tar -xf "$(find engine -name '*.tar.gz' -print -quit)" -C unpack
+          find unpack -name sd-cli -type f -print
+          python -m pip install pillow
+          curl -fL --retry 3 https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors -o model.safetensors
+          sha256sum model.safetensors > evidence/model.sha256
+      - run: |
+          export SD="$(realpath "$(find unpack -name sd-cli -type f -print -quit)")"
+          export LD_LIBRARY_PATH="$(dirname "$SD"):${LD_LIBRARY_PATH:-}"
+          "$SD" --help > evidence/cli-help.txt 2>&1 || true
+          cat evidence/cli-help.txt
+          free -m
+          lscpu | head -25
+          "$SD" --mode convert -m model.safetensors --type q8_0 -o model-q8.gguf > evidence/conversion.log 2>&1 || { cat evidence/conversion.log; exit 1; }
+          sha256sum model-q8.gguf > evidence/quantized.sha256
+          # Limit resident memory through a cgroup, allowing disk swap.
+          sudo fallocate -l 8G /mnt/karma.swap
+          sudo chmod 600 /mnt/karma.swap
+          sudo mkswap /mnt/karma.swap
+          sudo swapon /mnt/karma.swap
+          sudo mkdir /sys/fs/cgroup/karma-probe
+          echo 2684354560 | sudo tee /sys/fs/cgroup/karma-probe/memory.max
+          echo 8589934592 | sudo tee /sys/fs/cgroup/karma-probe/memory.swap.max
+          echo $ | sudo tee /sys/fs/cgroup/karma-probe/cgroup.procs
+          PYTHONPATH=genesis /usr/bin/time -v python - <<'PY' 2> >(tee evidence/timing.log >&2)
+          import os
+          from cpu_drawing import draw
+          prompt="Detailed ink graphic novel, Enki, long dark curly hair, beard, ancient temple, golden light"
+          draw(os.environ["SD"],"model-q8.gguf",prompt+", eyes closed", "evidence/first.png",threads=2)
+          draw(os.environ["SD"],"model-q8.gguf",prompt+", eyes opening, raising right hand", "evidence/second.png",reference="evidence/first.png",threads=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-q8-constrained-probe
+          path: evidence
+          retention-days: 7
