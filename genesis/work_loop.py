@@ -1,8 +1,17 @@
 """Bounded orchestration; execution and verification are injected by the host."""
 from time import monotonic
+from project_lock import project_lock, ProjectBusy
 
 
 def run_mission(supervisor, project, execute, verify, max_steps=12, seconds=60):
+    try:
+        with project_lock(supervisor.path, project):
+            return _run_locked(supervisor, project, execute, verify, max_steps, seconds)
+    except ProjectBusy:
+        return {'status': 'busy', 'completed': []}
+
+
+def _run_locked(supervisor, project, execute, verify, max_steps=12, seconds=60):
     if max_steps < 1 or seconds <= 0:
         raise ValueError('positive limits required')
     deadline = monotonic() + seconds
