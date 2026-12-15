@@ -2,7 +2,7 @@ name: Genesis real CPU drawing probe
 on:
   push:
     branches: [karma/genesis-engine-validation]
-    paths: ['.github/workflows/genesis-cpu-real.yml']
+    paths: ['.github/workflows/genesis-cpu-real.yml','genesis/cpu_drawing.py']
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -27,6 +27,8 @@ jobs:
           export LD_LIBRARY_PATH="$(dirname "$SD"):${LD_LIBRARY_PATH:-}"
           "$SD" --help > evidence/cli-help.txt 2>&1 || true
           cat evidence/cli-help.txt
+          free -m
+          lscpu | head -25
           PYTHONPATH=genesis /usr/bin/time -v python - <<'PY' 2> >(tee evidence/timing.log >&2)
           import os
           from cpu_drawing import draw
