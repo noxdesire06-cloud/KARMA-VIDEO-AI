@@ -55,3 +55,27 @@ jobs:
               espeak-ng --version
               ;;
           esac
+      - name: Preserve verified binaries and provenance
+        if: success()
+        shell: bash
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euxo pipefail
+          mkdir -p engine-package
+          case "$ENGINE" in
+            godot) cp Godot_v4.4.1-stable_linux.x86_64 engine-package/ ;;
+            llama) cp -a llama.cpp/build/bin/. engine-package/; git -C llama.cpp rev-parse HEAD > engine-package/revision.txt ;;
+            diffusion) cp -a stable-diffusion.cpp/build/bin/. engine-package/; git -C stable-diffusion.cpp rev-parse HEAD > engine-package/revision.txt ;;
+            piper) .venv/bin/pip freeze > engine-package/requirements.txt; .venv/bin/pip download -r engine-package/requirements.txt -d engine-package/wheels ;;
+            media) dpkg-query -W ffmpeg espeak-ng > engine-package/packages.txt ;;
+          esac
+          (cd engine-package && find . -type f -print0 | sort -z | xargs -0 sha256sum) > checksums.txt
+          tar -czf engine-package.tar.gz engine-package checksums.txt
+      - name: Upload reusable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: genesis-${{ matrix.engine }}-linux
+          path: engine-package.tar.gz
+          retention-days: 7
+          if-no-files-found: error
