@@ -1,0 +1,34 @@
+"""Offline story-to-drawing prompt compiler using a local llama-cli executable."""
+import json,subprocess
+from pathlib import Path
+
+def compile_story(story,exe,model,seconds=5,fps=24):
+    if not story.strip() or fps not in (24,30) or not 1<=seconds<=180:
+        raise ValueError("Invalid story or duration")
+    exe,model=Path(exe),Path(model)
+    if not exe.is_file() or not model.is_file():raise FileNotFoundError("Local narrative engine required")
+    # Small chunks limit context and RAM; each chunk must carry the same character bible.
+    def ask(prompt):
+        result=subprocess.run([str(exe.resolve()),"-m",str(model.resolve()),"--single-turn","-c","2048","-n","900","-p",prompt],capture_output=True,encoding="utf-8",errors="replace",check=True)
+        decoder=json.JSONDecoder()
+        for i,c in enumerate(result.stdout):
+            if c=="{":
+                try:
+                    value,_=decoder.raw_decode(result.stdout[i:])
+                    if isinstance(value,dict):return value
+                except ValueError:pass
+        raise ValueError("No valid narrative JSON")
+    bible=ask("Return only JSON with character and setting strings, and a concise ordered action outline. Story: "+story)
+    if not all(isinstance(bible.get(k),str) and bible[k].strip() for k in ("character","setting","outline")):raise ValueError("Invalid character bible")
+    frames=[]; total=seconds*fps
+    while len(frames)<total:
+        count=min(6,total-len(frames))
+        context=json.dumps(bible,ensure_ascii=False)
+        prev=frames[-1] if frames else "opening pose"
+        data=ask(f"Return only JSON object with frames array of exactly {count} distinct short English visual prompts. Each describes a successive tiny physical change, not camera movement alone. Frames {len(frames)} to {len(frames)+count-1} of {total}, {fps} fps. Canonical story: {context}. Previous drawing: {prev}")
+        batch=data.get("frames")
+        if not isinstance(batch,list) or len(batch)!=count or any(not isinstance(p,str) or not p.strip() for p in batch):raise ValueError("Invalid drawing batch")
+        batch=[bible["character"]+", "+bible["setting"]+", "+p for p in batch]
+        if len(set(frames+batch))!=len(frames)+len(batch):raise ValueError("Duplicate drawing prompts")
+        frames.extend(batch)
+    return {"fps":fps,"frames":frames,"bible":bible}
