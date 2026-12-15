@@ -4,6 +4,7 @@ from pathlib import Path
 from cpu_story import compile_story
 from cpu_sequence import produce
 from cpu_boards import boards
+from cpu_dialogue import dialogue
 
 def create(story,root,config,reference=None,seconds=5,fps=24):
     root=Path(root)
@@ -12,7 +13,11 @@ def create(story,root,config,reference=None,seconds=5,fps=24):
     result=produce(plan,root,config["diffusion"],config["image_model"],config["ffmpeg"],reference)
     result["boards"]=[str(p) for p in boards(root)]
     result["artistic_validation"]="pending"
-    result["audio_validation"]="not_integrated"
+    if plan["dialogues"]:
+        result["audio"]=dialogue(plan["dialogues"],root,config["piper"],config["voice"],config["ffmpeg"],result["video"],fps,len(plan["frames"]))
+        result["audio_validation"]="technical_only"
+    else:
+        result["audio_validation"]="intentional_silence"
     with (root/"result.json").open("x",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=False,indent=2)
     return result
 
