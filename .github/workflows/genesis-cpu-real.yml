@@ -1,0 +1,41 @@
+name: Genesis real CPU drawing probe
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-cpu-real.yml']
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-diffusion-linux
+          run-id: 49530190960
+          github-token: ${{ github.token }}
+          path: engine
+      - run: |
+          mkdir -p unpack evidence
+          tar -xf "$(find engine -name '*.tar.gz' -print -quit)" -C unpack
+          find unpack -name sd-cli -type f -print
+          python -m pip install pillow
+          curl -fL --retry 3 https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors -o model.safetensors
+          sha256sum model.safetensors > evidence/model.sha256
+      - run: |
+          export SD="$(realpath "$(find unpack -name sd-cli -type f -print -quit)")"
+          export LD_LIBRARY_PATH="$(dirname "$SD"):${LD_LIBRARY_PATH:-}"
+          "$SD" --help > evidence/cli-help.txt 2>&1 || true
+          PYTHONPATH=genesis /usr/bin/time -v python - <<'PY' 2> evidence/timing.log
+          import os
+          from cpu_drawing import draw
+          prompt="Detailed ink graphic novel, Enki, long dark curly hair, beard, ancient temple, golden light"
+          draw(os.environ["SD"],"model.safetensors",prompt+", eyes closed", "evidence/first.png")
+          draw(os.environ["SD"],"model.safetensors",prompt+", eyes opening, raising right hand", "evidence/second.png",reference="evidence/first.png")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-real-cpu-probe
+          path: evidence
+          retention-days: 7
