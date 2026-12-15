@@ -17,16 +17,26 @@ def produce(plan,root,exe,model,ffmpeg,reference=None):
     else:
         with marker.open("x",encoding="utf-8") as f:json.dump(manifest,f,ensure_ascii=False)
     seen=set()
+    import time
+    from PIL import Image,ImageStat
+    timings=[]
     for i,prompt in enumerate(frames):
         out=root/("frame_%06d.png"%i)
-        if not out.exists():
-            draw(exe,model,prompt,out,reference=reference,seed=42)
+        started=time.monotonic()
+        reused=out.exists()
+        if not reused:
+            anchor=reference if i==0 else root/("frame_%06d.png"%(i-1))
+            draw(exe,model,prompt,out,reference=anchor,seed=42)
         from PIL import Image
         with Image.open(out) as im:
             im.load()
-            h=hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
+            rgb=im.convert("RGB")
+            if rgb.size!=(512,512) or max(ImageStat.Stat(rgb).stddev)<5:raise RuntimeError("Invalid cached drawing")
+            h=hashlib.sha256(rgb.tobytes()).hexdigest()
         if h in seen: raise RuntimeError("Repeated drawing")
         seen.add(h)
+        timings.append({"frame":i,"seconds":time.monotonic()-started,"reused":reused,"pixel_sha256":h})
+        (root/"progress.json").write_text(json.dumps(timings,indent=2),encoding="utf-8")
     video=root/"animation.mp4"
     subprocess.run([str(Path(ffmpeg).resolve()),"-n","-framerate",str(fps),"-i",str(root/"frame_%06d.png"),"-frames:v",str(len(frames)),"-c:v","libx264","-pix_fmt","yuv420p",str(video)],check=True)
     return {"status":"technical_preview_only","frames":len(frames),"video":str(video)}
