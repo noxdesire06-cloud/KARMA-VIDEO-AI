@@ -17,6 +17,16 @@ def boards(directory,columns=4,rows=3):
                 if im.size!=(w,h):raise ValueError("Inconsistent drawing size")
                 page.paste(im.convert("RGB"),((j%columns)*w,(j//columns)*h))
         target=root/("board_%04d.png"%(start//count))
-        with target.open("xb") as f:page.save(f,format="PNG")
+        if target.exists():
+            from PIL import ImageChops
+            with Image.open(target) as existing:
+                if existing.size!=page.size or ImageChops.difference(existing.convert("RGB"),page).getbbox() is not None:
+                    raise RuntimeError("Existing board differs from source drawings")
+        else:
+            import os
+            temporary=target.with_suffix(".partial.png")
+            with temporary.open("xb") as f:page.save(f,format="PNG")
+            os.link(temporary,target)
+            temporary.unlink()
         outputs.append(target)
     return outputs
