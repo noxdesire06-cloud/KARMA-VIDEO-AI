@@ -1,0 +1,88 @@
+{
+  "scope": "Accessible repositories and branch inventory only; source review pending",
+  "repositories": [
+    {
+      "name": "Karma2",
+      "branches": []
+    },
+    {
+      "name": "KARMA-ANIMATION-STUDIO",
+      "branches": [
+        {
+          "name": "main",
+          "sha": "18a945af338c89bdedc65f2a41b6b3fa04611451"
+        }
+      ]
+    },
+    {
+      "name": "KARMA-VIDEO-AI",
+      "branches": [
+        {
+          "name": "karma/genesis-engine-validation",
+          "sha": "07a1913ef9fb98b1c419d3517bfdead823ceaf7a"
+        },
+        {
+          "name": "karma-consolidation-p0",
+          "sha": "3b6ac0b68dc4b5f6cc6a563192358d56c03d897f"
+        },
+        {
+          "name": "main",
+          "sha": "4afe19186ff09c770ec77ee7cab78bba5044fa51"
+        },
+        {
+          "name": "runway-local-integration",
+          "sha": "61812cdc526925b341f7867724e0aecaee2ad852"
+        },
+        {
+          "name": "transfer/wan-decoder-2-2",
+          "sha": "637e8de2d8a689b92dfd38a9790c6f5eaf815756"
+        }
+      ]
+    },
+    {
+      "name": "KARMA-CONNECT-ONE",
+      "branches": [
+        {
+          "name": "main",
+          "sha": "732158699d65209e62b592e37e59735e34622ce2"
+        }
+      ]
+    },
+    {
+      "name": "KARMA-SOURCE",
+      "branches": [
+        {
+          "name": "commercialisation-audit",
+          "sha": "3754cb158f492f3459648596924c29cde442d018"
+        },
+        {
+          "name": "main",
+          "sha": "d438cf6550be9ca40ba7666eb0485c8dc7e24c94"
+        },
+        {
+          "name": "simplification-conscience",
+          "sha": "2189c2b658a0d363f93d1dac91e7b2e6e4e4b610"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "ericjamesempere-stack/MobileI2V-Xiaomi-"
+  ],
+  "external_platforms": [
+    "GitHub",
+    "GitLab",
+    "Codeberg",
+    "SourceHut",
+    "SourceForge",
+    "Gitee",
+    "Hugging Face",
+    "Apache",
+    "GNU Savannah",
+    "PyPI",
+    "npm",
+    "crates.io",
+    "Software Heritage"
+  ],
+  "status": "incomplete"
+}
