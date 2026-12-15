@@ -1,0 +1,30 @@
+name: Genesis native CPU capabilities
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-cpu-capabilities.yml']
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: genesis-diffusion-linux
+          run-id: 49530190960
+          github-token: ${{ github.token }}
+          path: engine
+      - run: |
+          mkdir unpack
+          tar -xf "$(find engine -name '*.tar.gz' -print -quit)" -C unpack
+          SD="$(realpath "$(find unpack -name sd-cli -type f -print -quit)")"
+          export LD_LIBRARY_PATH="$(dirname "$SD"):${LD_LIBRARY_PATH:-}"
+          file "$SD"
+          ldd "$SD"
+          "$SD" --help 2>&1 | tee cli-help.txt
+          grep -Ei 'backend|cpu|mmap|offload|init-img|strength|vae|thread' cli-help.txt || true
+          find unpack -iname '*revision*' -exec cat {} \;
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-cli-capabilities
+          path: cli-help.txt
