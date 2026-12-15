@@ -1,0 +1,34 @@
+name: Genesis historical Godot validation
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-godot-validation.yml']
+permissions:
+  contents: read
+jobs:
+  godot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot
+        run: |
+          curl -fL --retry 2 https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip -o /tmp/godot.zip
+          unzip /tmp/godot.zip -d /tmp
+          /tmp/Godot_v4.4.1-stable_linux.x86_64 --headless --version
+      - name: Validate historical project
+        shell: bash
+        run: |
+          set -euo pipefail
+          G=/tmp/Godot_v4.4.1-stable_linux.x86_64
+          P=recovered/godot-animation/historical-v50
+          mkdir -p evidence
+          "$G" --headless --path "$P" --editor --import --quit 2>&1 | tee evidence/import.log
+          "$G" --headless --path "$P" --script res://tests/test_motion.gd 2>&1 | tee evidence/motion.log
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' evidence/*.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: historical-godot-evidence
+          path: evidence/
+          retention-days: 7
