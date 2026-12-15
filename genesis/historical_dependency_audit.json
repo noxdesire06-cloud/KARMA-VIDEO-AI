@@ -1,0 +1,133 @@
+{
+  "ref": "3b6ac0b68dc4b5f6cc6a563192358d56c03d897f",
+  "report": [
+    {
+      "path": "scripts/universal_board_pipeline.gd",
+      "sha": "d0607f4ec1e4b1f4f40c4b85ab40c9558ba2e055",
+      "dependencies": [
+        "scripts/local_studio_generator.gd",
+        "scripts/hf_studio_generator.gd",
+        "scripts/karma_narrative_image_engine.gd",
+        "scripts/reference_visual_analysis.gd",
+        "scripts/karma_technical_memory.gd",
+        "scripts/ReferenceFidelityGate.gd",
+        "scripts/karma_intermediate_agent.gd",
+        "scripts/board_generation_plan.gd",
+        "scripts/karma_studio_session.gd"
+      ],
+      "status": "read"
+    },
+    {
+      "path": "scripts/local_studio_generator.gd",
+      "sha": "38649f48cd5afd4855e76479853d27299f912393",
+      "dependencies": [
+        "scripts/hf_studio_generator.gd",
+        "scripts/karma_optimization_agents.gd",
+        "scripts/reference_visual_analysis.gd",
+        "scripts/karma_device_image_engine.gd"
+      ],
+      "status": "read"
+    },
+    {
+      "path": "scripts/board_generation_plan.gd",
+      "sha": "691cdfe544a86dc788146e9be602990e23fc50bc",
+      "dependencies": [
+        "scripts/story_motion_planner.gd",
+        "scripts/reference_visual_analysis.gd",
+        "scripts/karma_intermediate_agent.gd"
+      ],
+      "status": "read"
+    },
+    {
+      "path": "scripts/reference_visual_analysis.gd",
+      "sha": "4193eada49720818b9eb64c48a0984babe11031a",
+      "dependencies": [
+        "scripts/reference_appearance_palette.gd"
+      ],
+      "status": "read"
+    },
+    {
+      "path": "scripts/hf_studio_generator.gd",
+      "sha": "9870397a9762e93917b11ff7d7102f072298b158",
+      "dependencies": [
+        "validation/v54-poses/reference.png",
+        "scripts/reference_visual_analysis.gd"
+      ],
+      "status": "read"
+    },
+    {
+      "path": "scripts/karma_narrative_image_engine.gd",
+      "sha": "ea4dae3025c3cd706bc6cc60b7210b4c7a8d160f",
+      "dependencies": [
+        "scripts/story_motion_planner.gd"
+      ],
+      "status": "read"
+    },
+    {
+      "path": "scripts/karma_technical_memory.gd",
+      "sha": "e16a248737f135d11b38cba4d9a7ea1af4749b65",
+      "dependencies": [],
+      "status": "read"
+    },
+    {
+      "path": "scripts/ReferenceFidelityGate.gd",
+      "sha": "68e6a06853849d4d6eb206f20de71670accedb09",
+      "dependencies": [],
+      "status": "read"
+    },
+    {
+      "path": "scripts/karma_intermediate_agent.gd",
+      "sha": "b05da1b763a9ad798517af7bc27338a068694cdb",
+      "dependencies": [],
+      "status": "read"
+    },
+    {
+      "path": "scripts/karma_studio_session.gd",
+      "sha": "ec0f6ec70ad1d19824e10b034e0b45dffc5e3e4d",
+      "dependencies": [
+        "scripts/karma_one_agents.gd",
+        "scripts/drawing_quality_gate.gd"
+      ],
+      "status": "read"
+    },
+    {
+      "path": "scripts/karma_optimization_agents.gd",
+      "sha": "bb4bafb23af569581acf74adb62119577a42ac04",
+      "dependencies": [],
+      "status": "read"
+    },
+    {
+      "path": "scripts/karma_device_image_engine.gd",
+      "sha": "06307ed44023d9408bfa949447546a829485c957",
+      "dependencies": [],
+      "status": "read"
+    },
+    {
+      "path": "scripts/story_motion_planner.gd",
+      "sha": "e2f186c5305b23b080551a82e9ebd8be543fc1d7",
+      "dependencies": [],
+      "status": "read"
+    },
+    {
+      "path": "scripts/reference_appearance_palette.gd",
+      "sha": "1d0ddddf8dfa24e0a9b23b9243999beb7b97638e",
+      "dependencies": [],
+      "status": "read"
+    },
+    {
+      "path": "scripts/karma_one_agents.gd",
+      "sha": "91ccade812a5ae4d561201aa167d22cc3917c333",
+      "dependencies": [
+        "scripts/story_motion_planner.gd"
+      ],
+      "status": "read"
+    },
+    {
+      "path": "scripts/drawing_quality_gate.gd",
+      "sha": "3948e1637c8fe2f1de4c564c99e7f1761954069f",
+      "dependencies": [],
+      "status": "read"
+    }
+  ],
+  "remaining": []
+}
