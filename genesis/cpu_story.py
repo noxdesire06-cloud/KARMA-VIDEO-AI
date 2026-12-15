@@ -31,4 +31,9 @@ def compile_story(story,exe,model,seconds=5,fps=24):
         batch=[bible["character"]+", "+bible["setting"]+", "+p for p in batch]
         if len(set(frames+batch))!=len(frames)+len(batch):raise ValueError("Duplicate drawing prompts")
         frames.extend(batch)
-    return {"fps":fps,"frames":frames,"bible":bible}
+    dialogue=ask("Return only JSON with a dialogues array. Each entry has integer start_frame and French text. Use short spoken lines fitting "+str(seconds)+" seconds; silence is allowed. Story: "+story)
+    lines=dialogue.get("dialogues")
+    if not isinstance(lines,list):raise ValueError("Invalid dialogues")
+    for line in lines:
+        if not isinstance(line,dict) or type(line.get("start_frame")) is not int or not 0<=line["start_frame"]<total or not isinstance(line.get("text"),str) or not line["text"].strip():raise ValueError("Invalid dialogue entry")
+    return {"fps":fps,"frames":frames,"bible":bible,"dialogues":sorted(lines,key=lambda x:x["start_frame"])}
