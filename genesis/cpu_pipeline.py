@@ -27,7 +27,7 @@ def create(story,root,config,reference=None,seconds=5,fps=24):
     if (root/"result.json").exists():raise FileExistsError("Production already completed; existing output preserved")
     if plan["dialogues"]:
         prepare_dialogue(plan["dialogues"],root,config["piper"],config["voice"],fps,len(plan["frames"]))
-    result=produce(plan,root,config["diffusion"],config["image_model"],config["ffmpeg"],reference)
+    result=produce(plan,root,config["diffusion"],config["image_model"],config["ffmpeg"],reference,threads=config.get("cpu_threads"))
     result["boards"]=[str(p) for p in boards(root)]
     result["artistic_validation"]="pending"
     if list(root.glob("frame_*.png")):
