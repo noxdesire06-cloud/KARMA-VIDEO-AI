@@ -1,0 +1,9 @@
+{
+  "llama": "engines/llama-cli.exe",
+  "language_model": "models/language.gguf",
+  "diffusion": "engines/sd-cli.exe",
+  "image_model": "models/drawing.gguf",
+  "ffmpeg": "engines/ffmpeg.exe",
+  "piper": "engines/piper.exe",
+  "voice": "models/fr_FR-siwis-medium.onnx"
+}
