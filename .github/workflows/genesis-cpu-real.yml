@@ -26,7 +26,8 @@ jobs:
           export SD="$(realpath "$(find unpack -name sd-cli -type f -print -quit)")"
           export LD_LIBRARY_PATH="$(dirname "$SD"):${LD_LIBRARY_PATH:-}"
           "$SD" --help > evidence/cli-help.txt 2>&1 || true
-          PYTHONPATH=genesis /usr/bin/time -v python - <<'PY' 2> evidence/timing.log
+          cat evidence/cli-help.txt
+          PYTHONPATH=genesis /usr/bin/time -v python - <<'PY' 2> >(tee evidence/timing.log >&2)
           import os
           from cpu_drawing import draw
           prompt="Detailed ink graphic novel, Enki, long dark curly hair, beard, ancient temple, golden light"
