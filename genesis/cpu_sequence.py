@@ -23,6 +23,10 @@ def produce(plan,root,exe,model,ffmpeg,reference=None, *, threads=None):
     timings=[]
     checkpoint=root/"progress.json"
     previous=json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.exists() else []
+    if not isinstance(previous,list) or len(previous)>len(frames):raise RuntimeError('Invalid checkpoint')
+    for i,record in enumerate(previous):
+        if record.get('frame')!=i or not (root/('frame_%06d.png'%i)).is_file():
+            raise RuntimeError('Previously verified drawing missing; restore before resuming')
     for i,prompt in enumerate(frames):
         out=root/("frame_%06d.png"%i)
         started=time.monotonic()
