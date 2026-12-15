@@ -3,7 +3,7 @@ import json, hashlib, subprocess
 from pathlib import Path
 from cpu_drawing import draw
 
-def produce(plan,root,exe,model,ffmpeg,reference=None):
+def produce(plan,root,exe,model,ffmpeg,reference=None, *, threads=None):
     root=Path(root); root.mkdir(parents=True,exist_ok=True)
     fps=plan.get("fps",24)
     if fps not in (24,30): raise ValueError("Invalid fps")
@@ -11,6 +11,7 @@ def produce(plan,root,exe,model,ffmpeg,reference=None):
     if len(frames)<2 or any(not isinstance(p,str) or not p.strip() for p in frames): raise ValueError("Explicit drawing prompts required")
     if len(set(frames))!=len(frames): raise ValueError("Duplicate drawing prompts")
     manifest={"plan":plan,"model_sha256":digest(model),"reference_sha256":digest(reference) if reference else None}
+    if threads is not None:manifest["threads"]=threads
     marker=root/"request.json"
     if marker.exists():
         if json.loads(marker.read_text(encoding="utf-8"))!=manifest: raise ValueError("Different request")
@@ -28,7 +29,7 @@ def produce(plan,root,exe,model,ffmpeg,reference=None):
         reused=out.exists()
         if not reused:
             anchor=reference if i==0 else root/("frame_%06d.png"%(i-1))
-            draw(exe,model,prompt,out,reference=anchor,seed=42)
+            draw(exe,model,prompt,out,reference=anchor,seed=42,threads=threads)
         from PIL import Image
         with Image.open(out) as im:
             im.load()
