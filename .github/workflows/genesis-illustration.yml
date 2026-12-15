@@ -1,0 +1,39 @@
+name: Genesis illustration inference
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-illustration.yml']
+permissions:
+  contents: read
+jobs:
+  illustration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Build image engine
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp.git
+          git -C stable-diffusion.cpp rev-parse HEAD > evidence/revision.txt
+          cmake -S stable-diffusion.cpp -B stable-diffusion.cpp/build
+          cmake --build stable-diffusion.cpp/build --target sd-cli -j 2
+      - name: Generate original illustration
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 2 https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors -o model.safetensors
+          sha256sum model.safetensors > evidence/model-sha256.txt
+          stable-diffusion.cpp/build/bin/sd-cli -m model.safetensors -p "Detailed cinematic graphic novel illustration of Enki awakening in an ancient Mesopotamian temple, flowing water, dramatic golden dawn, expressive face, ink outlines" -W 512 -H 512 --steps 12 --seed 42 -o evidence/enki.png 2>&1 | tee evidence/inference.log
+          python -m pip install Pillow
+          python - <<'PY'
+          from PIL import Image, ImageStat
+          im=Image.open("evidence/enki.png").convert("RGB")
+          assert im.size==(512,512)
+          assert max(ImageStat.Stat(im).stddev)>10
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-illustration-evidence
+          path: evidence/
+          retention-days: 7
