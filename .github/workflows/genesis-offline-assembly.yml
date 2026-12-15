@@ -38,6 +38,9 @@ jobs:
           Copy-Item python-expanded/runtime/* package/runtime -Recurse -Force
           Copy-Item media/* package/engines -Recurse -Force
           Copy-Item genesis/cpu_*.py package/ -Force
+          Copy-Item genesis/DIAGNOSTIC_KARMA.cmd package/
+          & package/runtime/python.exe -c "import sys; print(sys.version)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $c=Get-Content package/local_config.json -Raw | ConvertFrom-Json
           $c.piper='engines/piper/piper.exe'
           $c | ConvertTo-Json | Set-Content package/local_config.json -Encoding ascii
