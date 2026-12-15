@@ -29,6 +29,7 @@ def main():
                 config=json.loads((base/"local_config.json").read_text(encoding="utf-8"))
                 report=inspect(config,base)
                 if report["missing"]:raise RuntimeError("Fichiers manquants : "+", ".join(report["missing"]))
+                if report["status"]!="preflight_only":raise RuntimeError("Diagnostic bloquant : "+report["status"])
                 if selected:
                     root=Path(selected)
                     saved=json.loads((root/"pipeline_request.json").read_text(encoding="utf-8"))
@@ -40,6 +41,12 @@ def main():
             except Exception as e:events.put("Production interrompue : "+str(e))
         threading.Thread(target=worker,daemon=True).start()
     button=tk.Button(app,text="CRÉER",command=start);button.pack(pady=12)
+    def close():
+        if str(button.cget("state"))=="disabled":
+            messagebox.showwarning("KARMA","Production en cours. Attends sa fin avant de fermer.")
+            return
+        app.destroy()
+    app.protocol("WM_DELETE_WINDOW",close)
     def poll():
         try:status.set(events.get_nowait());button.config(state="normal")
         except queue.Empty:pass
