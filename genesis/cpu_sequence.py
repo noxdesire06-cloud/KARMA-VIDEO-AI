@@ -38,7 +38,19 @@ def produce(plan,root,exe,model,ffmpeg,reference=None):
         timings.append({"frame":i,"seconds":time.monotonic()-started,"reused":reused,"pixel_sha256":h})
         (root/"progress.json").write_text(json.dumps(timings,indent=2),encoding="utf-8")
     video=root/"animation.mp4"
-    subprocess.run([str(Path(ffmpeg).resolve()),"-n","-framerate",str(fps),"-i",str(root/"frame_%06d.png"),"-frames:v",str(len(frames)),"-c:v","libx264","-pix_fmt","yuv420p",str(video)],check=True)
+    seal=root/"video_seal.json"
+    expected={"frames":sorted(seen),"fps":fps}
+    if video.exists():
+        if not seal.exists():raise RuntimeError("Unsealed existing video; preserve for inspection")
+        record=json.loads(seal.read_text(encoding="utf-8"))
+        if record!={"input":expected,"sha256":digest(video)}:raise RuntimeError("Existing video integrity mismatch")
+    else:
+        import os
+        partial=root/"animation.partial.mp4"
+        subprocess.run([str(Path(ffmpeg).resolve()),"-n","-framerate",str(fps),"-i",str(root/"frame_%06d.png"),"-frames:v",str(len(frames)),"-c:v","libx264","-pix_fmt","yuv420p",str(partial)],check=True)
+        os.link(partial,video)
+        partial.unlink()
+        with seal.open("x",encoding="utf-8") as f:json.dump({"input":expected,"sha256":digest(video)},f)
     return {"status":"technical_preview_only","frames":len(frames),"video":str(video)}
 
 def digest(path):
