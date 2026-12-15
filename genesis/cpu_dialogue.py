@@ -3,10 +3,10 @@ import subprocess,wave,json,os
 from cpu_sequence import digest
 from pathlib import Path
 
-def dialogue(lines,root,piper,voice,ffmpeg,video,fps,frame_count):
+def prepare_dialogue(lines,root,piper,voice,fps,frame_count):
     root=Path(root)
     if fps not in (24,30) or frame_count<1:raise ValueError("Invalid timeline")
-    for p in (piper,voice,ffmpeg,video):
+    for p in (piper,voice):
         if not Path(p).is_file():raise FileNotFoundError(p)
     tracks=[];last_end=0
     for i,line in enumerate(lines):
@@ -33,6 +33,13 @@ def dialogue(lines,root,piper,voice,ffmpeg,video,fps,frame_count):
         if start/fps<last_end or end>frame_count/fps:raise ValueError("Dialogue exceeds allocated timeline or overlaps")
         last_end=end;tracks.append((target,start))
     if not tracks:raise ValueError("No dialogue")
+    return tracks
+
+def dialogue(lines,root,piper,voice,ffmpeg,video,fps,frame_count):
+    root=Path(root)
+    for p in (ffmpeg,video):
+        if not Path(p).is_file():raise FileNotFoundError(p)
+    tracks=prepare_dialogue(lines,root,piper,voice,fps,frame_count)
     cmd=[str(Path(ffmpeg).resolve()),"-n","-i",str(video)]
     filters=[]
     for i,(path,start) in enumerate(tracks,1):
