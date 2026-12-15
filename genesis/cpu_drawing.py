@@ -2,7 +2,7 @@
 import subprocess
 from pathlib import Path
 
-def draw(executable, model, prompt, output, *, width=512, height=512, steps=20, seed=42, reference=None, strength=0.65, disk_weights=False):
+def draw(executable, model, prompt, output, *, width=512, height=512, steps=20, seed=42, reference=None, strength=0.65, disk_weights=False, threads=None):
     executable,model,output=map(Path,(executable,model,output))
     if not executable.is_file() or not model.is_file():
         raise FileNotFoundError("Local executable and model required")
@@ -17,6 +17,10 @@ def draw(executable, model, prompt, output, *, width=512, height=512, steps=20, 
     temporary=output.with_name(output.stem+".partial.png")
     if temporary.exists(): raise FileExistsError(temporary)
     cmd=[str(executable.resolve()),"-m",str(model.resolve()),"--backend","cpu","-p",prompt,"-W",str(width),"-H",str(height),"--steps",str(steps),"--seed",str(seed),"-o",str(temporary.resolve())]
+    if threads is not None:
+        if type(threads) is not int or threads<1:raise ValueError("Invalid CPU thread count")
+        if "--threads" not in help_text:raise RuntimeError("CPU thread control unavailable")
+        cmd.extend(["--threads",str(threads)])
     if "--negative-prompt" in help_text:
         cmd.extend(["--negative-prompt","inconsistent facial features, malformed hands, extra limbs, duplicate character, blurry linework, text, watermark, distorted anatomy"])
     # Use verified memory-management flags, without changing resolution or steps.
