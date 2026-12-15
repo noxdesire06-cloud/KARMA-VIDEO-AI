@@ -1,0 +1,30 @@
+name: Genesis Windows desktop package check
+on:
+  push:
+    branches: [karma/genesis-engine-validation]
+    paths: ['.github/workflows/genesis-windows-package.yml']
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          python -m pip install Pillow
+          python -m compileall -q genesis
+          python -m unittest discover -s genesis -p "test_cpu_*.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import tkinter; print(tkinter.TkVersion)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path package
+          Copy-Item genesis/cpu_*.py package/
+          Copy-Item genesis/START_KARMA.cmd,genesis/local_config.example.json,genesis/FINAL_ACCEPTANCE.md package/
+          'Development candidate: external native engines, models and Python runtime not included. Modern Windows CI only; Windows 8.1 not certified.' | Set-Content package/STATUS.txt
+          Compress-Archive -Path package/* -DestinationPath KARMA-Windows-candidate.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: karma-windows-candidate
+          path: KARMA-Windows-candidate.zip
