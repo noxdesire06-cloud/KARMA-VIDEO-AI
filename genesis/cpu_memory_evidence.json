@@ -10,6 +10,12 @@
       "id": 49563135360,
       "peak_rss_kib": 7068932,
       "elapsed_seconds": 995.95
+    },
+    {
+      "id": 49627358396,
+      "quantization": "q8_0",
+      "peak_rss_kib": 4404316,
+      "elapsed_seconds": 933.05
     }
   ],
   "target_ram_gib": 4,
