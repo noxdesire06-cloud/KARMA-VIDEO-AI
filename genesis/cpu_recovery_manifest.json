@@ -1,0 +1,55 @@
+{
+  "source": "noxdesire06-cloud/KARMA-VIDEO-AI",
+  "revision": "3b6ac0b68dc4b5f6cc6a563192358d56c03d897f",
+  "files": [
+    {
+      "path": "recovered/mobilei2v/scripts/board_generation_plan.gd",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "691cdfe544a86dc788146e9be602990e23fc50bc",
+      "size": 21148,
+      "url": "https://api.github.com/repos/noxdesire06-cloud/KARMA-VIDEO-AI/git/blobs/691cdfe544a86dc788146e9be602990e23fc50bc"
+    },
+    {
+      "path": "recovered/mobilei2v/scripts/hf_studio_generator.gd",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9870397a9762e93917b11ff7d7102f072298b158",
+      "size": 46567,
+      "url": "https://api.github.com/repos/noxdesire06-cloud/KARMA-VIDEO-AI/git/blobs/9870397a9762e93917b11ff7d7102f072298b158"
+    },
+    {
+      "path": "recovered/mobilei2v/scripts/local_studio_generator.gd",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "38649f48cd5afd4855e76479853d27299f912393",
+      "size": 36647,
+      "url": "https://api.github.com/repos/noxdesire06-cloud/KARMA-VIDEO-AI/git/blobs/38649f48cd5afd4855e76479853d27299f912393"
+    },
+    {
+      "path": "recovered/mobilei2v/scripts/reference_visual_analysis.gd",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4193eada49720818b9eb64c48a0984babe11031a",
+      "size": 9563,
+      "url": "https://api.github.com/repos/noxdesire06-cloud/KARMA-VIDEO-AI/git/blobs/4193eada49720818b9eb64c48a0984babe11031a"
+    },
+    {
+      "path": "recovered/mobilei2v/scripts/universal_board_pipeline.gd",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d0607f4ec1e4b1f4f40c4b85ab40c9558ba2e055",
+      "size": 34806,
+      "url": "https://api.github.com/repos/noxdesire06-cloud/KARMA-VIDEO-AI/git/blobs/d0607f4ec1e4b1f4f40c4b85ab40c9558ba2e055"
+    }
+  ],
+  "external_candidates": [
+    "leejet/stable-diffusion.cpp",
+    "ggml-org/llama.cpp",
+    "opencv/opencv",
+    "FFmpeg/FFmpeg",
+    "godotengine/godot"
+  ],
+  "status": "inventory_only",
+  "quality_policy": "No automatic quality downgrade; CPU offline only; report infeasibility."
+}
