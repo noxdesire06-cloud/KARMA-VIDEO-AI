@@ -1,0 +1,26 @@
+name: Genesis scene contract
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['genesis/scene_contract.py', '.github/workflows/genesis-scene-contract.yml']
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python - <<'PY'
+          from genesis.scene_contract import parse_plan
+          import json
+          s={"character":"Enki, robe bleue","scenes":[{"visual":"temple","dialogue":"Je me réveille","action":"se lever"},{"visual":"rivière","dialogue":"Je suis libre","action":"marcher"}]}
+          p=parse_plan("output\n"+json.dumps(s))
+          assert len(p)==2 and p[0]["dialogue"]=="Je me réveille"
+          assert all(x["prompt"].startswith(s["character"]) for x in p)
+          for bad in ["", "{}", json.dumps({"character":"Enki","scenes":[{}]})]:
+              try: parse_plan(bad)
+              except ValueError: pass
+              else: raise AssertionError("Invalid plan accepted")
+          PY
