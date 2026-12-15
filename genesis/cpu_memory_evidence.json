@@ -1,0 +1,19 @@
+{
+  "scope": "Linux runner, not HP acceptance",
+  "runs": [
+    {
+      "id": 49563127603,
+      "peak_rss_kib": 5173880,
+      "elapsed_seconds": 1303.97
+    },
+    {
+      "id": 49563135360,
+      "peak_rss_kib": 7068932,
+      "elapsed_seconds": 995.95
+    }
+  ],
+  "target_ram_gib": 4,
+  "disk_weights_default": false,
+  "acceptance": "blocked_pending_lower_memory_backend_and_visual_validation",
+  "quality_downgrade": false
+}
