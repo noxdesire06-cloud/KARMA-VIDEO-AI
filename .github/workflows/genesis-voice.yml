@@ -1,0 +1,44 @@
+name: Genesis French voice inference
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-voice.yml']
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install and synthesize French dialogue
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          python -m venv .venv
+          .venv/bin/pip install piper-tts
+          .venv/bin/pip freeze > evidence/requirements.txt
+          BASE=https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium
+          curl -fL --retry 2 "$BASE/fr_FR-siwis-medium.onnx" -o voice.onnx
+          curl -fL --retry 2 "$BASE/fr_FR-siwis-medium.onnx.json" -o voice.onnx.json
+          sha256sum voice.onnx voice.onnx.json > evidence/model-sha256.txt
+          printf 'Après un long sommeil, Enki ouvre les yeux. Le monde a changé. Il est temps de retrouver la lumière.\n' | .venv/bin/python -m piper -m voice.onnx -f evidence/dialogue.wav
+          python - <<'PY'
+          import wave, array, json, math
+          with wave.open("evidence/dialogue.wav","rb") as w:
+              assert w.getsampwidth()==2 and w.getnchannels()==1
+              rate=w.getframerate()
+              samples=array.array("h",w.readframes(w.getnframes()))
+          assert len(samples)>rate and max(map(abs,samples))>500
+          track=[]
+          for frame in range(math.ceil(len(samples)*24/rate)):
+              s=samples[frame*rate//24:(frame+1)*rate//24]
+              track.append(round(math.sqrt(sum(x*x for x in s)/max(1,len(s)))/32768,5))
+          with open("evidence/audio.json","w") as f:
+              json.dump({"sample_rate":rate,"duration":len(samples)/rate,"fps":24,"amplitude_track":track},f)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-french-voice
+          path: evidence/
+          retention-days: 7
