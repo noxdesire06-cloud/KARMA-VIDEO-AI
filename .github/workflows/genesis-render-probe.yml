@@ -1,0 +1,71 @@
+name: Genesis real render probe
+on:
+  push:
+    branches: ['karma/genesis-engine-validation']
+    paths: ['.github/workflows/genesis-render-probe.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install rendering environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri ffmpeg
+          curl -fL --retry 2 https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip -o /tmp/godot.zip
+          unzip /tmp/godot.zip -d /tmp
+      - name: Render actual animated geometry
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p probe evidence
+          printf '[application]\nconfig/name="Genesis render probe"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > probe/project.godot
+          cat > probe/render.gd <<'GD'
+          extends SceneTree
+          func _initialize():
+              call_deferred("render_frames")
+          func render_frames():
+              var viewport = SubViewport.new()
+              viewport.size = Vector2i(640, 360)
+              viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+              root.add_child(viewport)
+              var bg = ColorRect.new()
+              bg.size = Vector2(640,360)
+              bg.color = Color("#15243a")
+              viewport.add_child(bg)
+              var body = Polygon2D.new()
+              body.polygon = PackedVector2Array([Vector2(-30,-45),Vector2(30,-45),Vector2(45,45),Vector2(-45,45)])
+              body.color = Color("#efbd73")
+              viewport.add_child(body)
+              var arm = Line2D.new()
+              arm.points = PackedVector2Array([Vector2(0,0),Vector2(60,0)])
+              arm.width = 12
+              arm.default_color = Color("#e5e9f2")
+              body.add_child(arm)
+              for i in range(24):
+                  body.position = Vector2(100+i*18,180)
+                  arm.rotation = sin(i*0.3)
+                  await RenderingServer.frame_post_draw
+                  var image = viewport.get_texture().get_image()
+                  if image == null or image.is_empty():
+                      quit(1)
+                      return
+                  if image.save_png("res://../evidence/frame_%03d.png" % i) != OK:
+                      quit(1)
+                      return
+              quit()
+          GD
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a /tmp/Godot_v4.4.1-stable_linux.x86_64 --path probe --rendering-method gl_compatibility --script res://render.gd 2>&1 | tee evidence/render.log
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' evidence/render.log; then exit 1; fi
+          test "$(find evidence -name 'frame_*.png' | wc -l)" -eq 24
+          test "$(sha256sum evidence/frame_*.png | cut -d' ' -f1 | sort -u | wc -l)" -eq 24
+          ffmpeg -v error -framerate 24 -i evidence/frame_%03d.png -c:v libx264 -pix_fmt yuv420p evidence/probe.mp4
+          ffprobe -v error -show_streams evidence/probe.mp4 > evidence/video.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genesis-render-probe
+          path: evidence/
+          retention-days: 7
