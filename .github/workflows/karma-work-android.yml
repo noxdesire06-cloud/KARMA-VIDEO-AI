@@ -1,4 +1,4 @@
-name: KARMA WORK Android prototype
+name: KARMA WORK Android mission validation
 on:
   push:
     branches: ['karma/work-android-build']
