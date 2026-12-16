@@ -1,0 +1,61 @@
+name: Unified engine ARM64 probe
+on:
+  push:
+    branches: [karma/unified-android-video]
+    paths: ['.github/workflows/unified-engine-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [cpu, vulkan]
+    env:
+      SD_REVISION: 25168e5e7ed004ebe3de90a877b0b1bd98217a91
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake glslc spirv-headers libvulkan-dev
+          sdkmanager "ndk;$NDK_VERSION"
+      - name: Fetch pinned upstream and submodules
+        run: |
+          git init engine
+          git -C engine fetch --depth 1 https://github.com/leejet/stable-diffusion.cpp.git "$SD_REVISION"
+          git -C engine checkout --detach FETCH_HEAD
+          git -C engine submodule update --init --recursive --depth 1
+          git -C engine rev-parse HEAD > revisions.txt
+          git -C engine submodule status --recursive >> revisions.txt
+      - name: Build ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          vk=OFF
+          if [[ "${{ matrix.backend }}" == vulkan ]]; then vk=ON; fi
+          cmake -S engine -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+            -DSD_BUILD_PCH=OFF -DSD_OPENCL=OFF -DSD_VULKAN="$vk" \
+            -DSD_BUILD_EXAMPLES=ON -DSD_BUILD_SERVER=OFF
+          cmake --build build --target sd-cli --parallel 2
+          test -f build/bin/sd-cli
+          readelf -h build/bin/sd-cli | tee elf.txt
+          grep -q AArch64 elf.txt
+          sha256sum build/bin/sd-cli > sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-arm64-${{ matrix.backend }}
+          path: |
+            build/bin/
+            revisions.txt
+            elf.txt
+            sha256.txt
+          if-no-files-found: error
