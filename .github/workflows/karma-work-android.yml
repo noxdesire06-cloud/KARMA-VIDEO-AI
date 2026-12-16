@@ -1,4 +1,4 @@
-name: KARMA WORK Android mission validation
+name: KARMA WORK Android executor validation
 on:
   push:
     branches: ['karma/work-android-build']
