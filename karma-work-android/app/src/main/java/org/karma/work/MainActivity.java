@@ -33,7 +33,11 @@ public class MainActivity extends Activity {
    key.setText("");plan.setEnabled(false);test.setEnabled(false);status.setText("Planification en cours…");
    new Thread(()->{
      String result;
-     try{result="Proposition non exécutée :\n"+new GroqPlanner().propose(token,goal,"audit",System.nanoTime()+45000000000L);}
+     try{
+       String proposal=new GroqPlanner().propose(token,goal,"audit",System.nanoTime()+45000000000L);
+       String artifact=ProposalArtifact.save(new Workspace(getFilesDir()),proposal);
+       result="Proposition enregistrée et vérifiée (non exécutée) :\n"+artifact+"\n\n"+proposal;
+     }
      catch(Exception e){result="Planification bloquée : "+e.getClass().getSimpleName();}
      final String message=result;runOnUiThread(()->{if(!isDestroyed()){status.setText(message);plan.setEnabled(true);test.setEnabled(true);}});
    }).start();
