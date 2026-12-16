@@ -19,10 +19,31 @@ public class MainActivity extends Activity {
  key=new EditText(this); key.setHint("Clé API Groq"); key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); key.setSaveEnabled(false); key.setImportantForAutofill(2); l.addView(key);
  free=new CheckBox(this); free.setText("Je confirme utiliser le forfait gratuit Groq"); l.addView(free);
  test=new Button(this); test.setText("Tester la connexion"); l.addView(test);
- status=new TextView(this); status.setText("Clé conservée uniquement en mémoire. Moteur de missions non intégré à Android."); l.addView(status); setContentView(l);
+ status=new TextView(this); status.setText("Clé conservée uniquement en mémoire. Audit local et planification disponibles."); l.addView(status); ScrollView scroll=new ScrollView(this);scroll.addView(l);setContentView(scroll);
  test.setOnClickListener(v->start());
  Button audit=new Button(this);audit.setText("Mission locale : audit et vérification");l.addView(audit);
  audit.setOnClickListener(v->runLocalAudit(audit));
+ EditText mission=new EditText(this);mission.setHint("Objectif de développement (sans données privées)");l.addView(mission);
+ Button plan=new Button(this);plan.setText("Préparer une mission avec Groq");l.addView(plan);
+ plan.setOnClickListener(v->{
+   String goal=mission.getText().toString().trim();
+   String token=key.getText().toString().trim();
+   if(goal.isEmpty()||goal.length()>2000||token.isEmpty()||!free.isChecked()){status.setText("Objectif, clé et confirmation gratuite requis.");return;}
+   if(!reserveQuota()){status.setText("Quota local atteint ou indisponible.");return;}
+   key.setText("");plan.setEnabled(false);test.setEnabled(false);status.setText("Planification en cours…");
+   new Thread(()->{
+     String result;
+     try{result="Proposition non exécutée :\n"+new GroqPlanner().propose(token,goal,"audit",System.nanoTime()+45000000000L);}
+     catch(Exception e){result="Planification bloquée : "+e.getClass().getSimpleName();}
+     final String message=result;runOnUiThread(()->{if(!isDestroyed()){status.setText(message);plan.setEnabled(true);test.setEnabled(true);}});
+   }).start();
+ });
+ }
+ private boolean reserveQuota(){
+   String day=java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+   android.content.SharedPreferences p=getSharedPreferences("quota",0);
+   int used=day.equals(p.getString("day",""))?p.getInt("used",0):0;
+   return used<3&&p.edit().putString("day",day).putInt("used",used+1).commit();
  }
  private void runLocalAudit(Button button){
    button.setEnabled(false);status.setText("Audit local en cours…");
@@ -42,9 +63,7 @@ public class MainActivity extends Activity {
    }).start();
  }
  private void start(){ if(!free.isChecked() || key.getText().toString().trim().isEmpty()){status.setText("Clé et confirmation requises.");return;}
- String day=java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString(); android.content.SharedPreferences p=getSharedPreferences("quota",0); int used=day.equals(p.getString("day",""))?p.getInt("used",0):0;
- if(used>=3){status.setText("Limite locale quotidienne atteinte.");return;}
- if(!p.edit().putString("day",day).putInt("used",used+1).commit()){status.setText("Impossible de réserver le quota.");return;}
+ if(!reserveQuota()){status.setText("Quota local atteint ou indisponible.");return;}
  String token=key.getText().toString().trim(); key.setText(""); test.setEnabled(false); status.setText("Connexion en cours…");
  new Thread(()->{String result; HttpsURLConnection c=null; try {
  c=(HttpsURLConnection)new URL("https://api.groq.com/openai/v1/chat/completions").openConnection(); c.setInstanceFollowRedirects(false); c.setConnectTimeout(15000); c.setReadTimeout(30000); c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Authorization","Bearer "+token); c.setRequestProperty("Content-Type","application/json");
