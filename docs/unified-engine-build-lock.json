@@ -1,0 +1,29 @@
+{
+  "source": "https://github.com/leejet/stable-diffusion.cpp",
+  "revision": "25168e5e7ed004ebe3de90a877b0b1bd98217a91",
+  "ndk": "28.2.13676358",
+  "abi": "arm64-v8a",
+  "workflow_run": 49930505197,
+  "workflow_commit": "8f512c3aa515c2c24f3273e77a4e0dfa10d2bed9",
+  "artifacts": {
+    "cpu": {
+      "id": 17061152935,
+      "bytes": 81121273,
+      "sha256": "8a0eb758e9d913867c21f8fd569389f0dc38b0a2669faafc038aa4665a1fba35"
+    },
+    "vulkan": {
+      "id": 17061403561,
+      "bytes": 92278768,
+      "sha256": "e78209dd58586b057aacdbbdabd3f4fccdfe777736b51f7ab6c75d44128584b4"
+    }
+  },
+  "validation": {
+    "cross_compile": true,
+    "artifact_upload": true,
+    "device_startup": false,
+    "model_inference": false,
+    "jni_integration": false,
+    "visual_quality": false
+  },
+  "historical_engine_preserved": true
+}
