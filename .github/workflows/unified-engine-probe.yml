@@ -51,7 +51,10 @@ jobs:
             test -f "$config"
             git clone --depth 1 --branch v1.4.328 https://github.com/KhronosGroup/Vulkan-Headers.git "$RUNNER_TEMP/vulkan-headers"
             test -f "$RUNNER_TEMP/vulkan-headers/include/vulkan/vulkan.hpp"
-            extra+=("-DVulkan_INCLUDE_DIR=$RUNNER_TEMP/vulkan-headers/include" "-DSPIRV-Headers_DIR=$(dirname "$config")" "-DVulkan_GLSLC_EXECUTABLE=$(command -v glslc)")
+            mkdir -p "$RUNNER_TEMP/spirv-include"
+            cp -a /usr/include/spirv "$RUNNER_TEMP/spirv-include/"
+            test -f "$RUNNER_TEMP/spirv-include/spirv/unified1/spirv.hpp"
+            extra+=("-DCMAKE_CXX_FLAGS=-I$RUNNER_TEMP/spirv-include" "-DVulkan_INCLUDE_DIR=$RUNNER_TEMP/vulkan-headers/include" "-DSPIRV-Headers_DIR=$(dirname "$config")" "-DVulkan_GLSLC_EXECUTABLE=$(command -v glslc)")
           fi
           cmake -S engine -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake" \
