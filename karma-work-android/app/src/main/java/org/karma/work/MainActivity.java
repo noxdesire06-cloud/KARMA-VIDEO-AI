@@ -51,13 +51,9 @@ public class MainActivity extends Activity {
      String result;
      try(MissionStore store=new MissionStore(this)){
        java.io.File apk=new java.io.File(getApplicationInfo().sourceDir);
-       long deadline=System.nanoTime()+30000000000L;
-       String proof=LocalAudit.inspect(apk,deadline);
-       if(!LocalAudit.verify(apk,proof,deadline))throw new java.io.IOException("Verification failed");
-       String project="self-audit:"+new JSONObject(proof).getString("sha256");
-       int checkpoint=store.checkpoint(project);
-       if(checkpoint==0&&!store.advance(project,0,proof))throw new java.io.IOException("Checkpoint conflict");
-       result="Audit réel vérifié et enregistré. Étape 1/12. SHA-256 : "+new JSONObject(proof).getString("sha256");
+       MissionLoop.Result outcome=new MissionExecutor(apk).run(store,()->isDestroyed());
+       result="Mission locale : "+outcome.status+" ; nouvelles étapes vérifiées : "+outcome.completed+". Étapes non équipées : arrêt sécurisé.";
+
      }catch(Exception e){result="Audit bloqué : "+e.getClass().getSimpleName();}
      final String message=result;runOnUiThread(()->{if(!isDestroyed()){status.setText(message);button.setEnabled(true);}});
    }).start();
