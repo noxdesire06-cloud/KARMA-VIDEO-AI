@@ -1,7 +1,7 @@
 name: KARMA native rebuild
 on:
   push:
-    branches: [runway-local-integration]
+    branches: [runway-local-integration, karma/unified-android-video]
     paths: ['.github/workflows/karma-native-rebuild.yml', 'native-ui/**', 'scripts/**', 'patches/**', 'app/src/main/**']
   workflow_dispatch:
 permissions:
