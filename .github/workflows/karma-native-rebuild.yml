@@ -25,7 +25,7 @@ jobs:
         run: |
           python3 -m py_compile scripts/integrate_omni.py
           git init native
-          git -C native fetch --depth 1 https://github.com/Tiggy-Chan/omni-pocket.git "$OMNI_REVISION"
+          git -C native fetch --depth 1 https://github.com/Tiggy-Chan/bako.git "$OMNI_REVISION"
           git -C native checkout --detach FETCH_HEAD
           git -C native submodule update --init --depth 1 third_party/stable-diffusion.cpp third_party/llama.cpp
           git -C native/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
