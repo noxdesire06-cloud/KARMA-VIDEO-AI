@@ -1,0 +1,19 @@
+name: Unified validation
+on:
+  push:
+    branches: [karma/unified-android-video]
+    paths:
+      - 'scripts/check_unified_engine.sh'
+      - 'scripts/tests/test_unified_engine_gate.py'
+      - '.github/workflows/unified-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n scripts/check_unified_engine.sh
+      - run: python3 scripts/tests/test_unified_engine_gate.py -v
