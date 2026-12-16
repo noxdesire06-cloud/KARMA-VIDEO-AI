@@ -1,4 +1,4 @@
-name: KARMA WORK Android executor validation
+name: KARMA WORK Android repair loop validation
 on:
   push:
     branches: ['karma/work-android-build']
