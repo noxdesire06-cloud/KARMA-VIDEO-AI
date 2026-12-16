@@ -1,0 +1,34 @@
+package org.karma.work;
+import android.app.Activity;
+import android.os.Bundle;
+import android.widget.*;
+import android.text.InputType;
+import android.view.WindowManager;
+import java.net.URL;
+import javax.net.ssl.HttpsURLConnection;
+import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import org.json.JSONObject;
+public class MainActivity extends Activity {
+ private EditText key; private CheckBox free; private Button test; private TextView status;
+ @Override public void onCreate(Bundle b) { super.onCreate(b);
+ getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+ LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(32,64,32,32);
+ TextView title=new TextView(this); title.setText("KARMA WORK — Groq"); title.setTextSize(26); l.addView(title);
+ key=new EditText(this); key.setHint("Clé API Groq"); key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); key.setSaveEnabled(false); key.setImportantForAutofill(2); l.addView(key);
+ free=new CheckBox(this); free.setText("Je confirme utiliser le forfait gratuit Groq"); l.addView(free);
+ test=new Button(this); test.setText("Tester la connexion"); l.addView(test);
+ status=new TextView(this); status.setText("Clé conservée uniquement en mémoire. Moteur de missions non intégré à Android."); l.addView(status); setContentView(l);
+ test.setOnClickListener(v->start()); }
+ private void start(){ if(!free.isChecked() || key.getText().toString().trim().isEmpty()){status.setText("Clé et confirmation requises.");return;}
+ String day=java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString(); android.content.SharedPreferences p=getSharedPreferences("quota",0); int used=day.equals(p.getString("day",""))?p.getInt("used",0):0;
+ if(used>=3){status.setText("Limite locale quotidienne atteinte.");return;}
+ if(!p.edit().putString("day",day).putInt("used",used+1).commit()){status.setText("Impossible de réserver le quota.");return;}
+ String token=key.getText().toString().trim(); key.setText(""); test.setEnabled(false); status.setText("Connexion en cours…");
+ new Thread(()->{String result; HttpsURLConnection c=null; try {
+ c=(HttpsURLConnection)new URL("https://api.groq.com/openai/v1/chat/completions").openConnection(); c.setInstanceFollowRedirects(false); c.setConnectTimeout(15000); c.setReadTimeout(30000); c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Authorization","Bearer "+token); c.setRequestProperty("Content-Type","application/json");
+ byte[] body="{\"model\":\"openai/gpt-oss-120b\",\"max_completion_tokens\":512,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word OK.\"}]}".getBytes(StandardCharsets.UTF_8); try(java.io.OutputStream out=c.getOutputStream()){out.write(body);}
+ int code=c.getResponseCode(); if(code==200){try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[4096]; int n; while((n=in.read(buf))!=-1){if(out.size()+n>65536)throw new java.io.IOException();out.write(buf,0,n);} String answer=new JSONObject(out.toString("UTF-8")).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content"); result="OK".equals(answer.trim())?"Connexion Groq validée":"Réponse inattendue";}} else result="Connexion non validée : HTTP "+code;
+ }catch(Exception e){result="Connexion impossible : "+e.getClass().getSimpleName();}finally{if(c!=null)c.disconnect();} final String message=result; runOnUiThread(()->{if(!isDestroyed()){status.setText(message);test.setEnabled(true);}});}).start(); }
+}
