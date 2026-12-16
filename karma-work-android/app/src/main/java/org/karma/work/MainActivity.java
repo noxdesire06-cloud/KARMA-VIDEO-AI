@@ -25,6 +25,26 @@ public class MainActivity extends Activity {
  audit.setOnClickListener(v->runLocalAudit(audit));
  EditText mission=new EditText(this);mission.setHint("Objectif de développement (sans données privées)");l.addView(mission);
  Button plan=new Button(this);plan.setText("Préparer une mission avec Groq");l.addView(plan);
+ Button repair=new Button(this);repair.setText("Test autonome : génération et correction");l.addView(repair);
+ repair.setOnClickListener(v->{
+   String token=key.getText().toString().trim();
+   if(token.isEmpty()||!free.isChecked()){status.setText("Clé et confirmation gratuite requises.");return;}
+   key.setText("");repair.setEnabled(false);plan.setEnabled(false);test.setEnabled(false);
+   status.setText("Test autonome en cours…");
+   new Thread(()->{
+     String result;
+     try{
+       long deadline=System.nanoTime()+90000000000L;
+       JSONObject report=ProgramRepair.run(feedback->{
+         if(!reserveQuota())throw new java.io.IOException("Quota local atteint");
+         return new GroqPlanner().propose(token,"Generate a JSON array computing (17+8)*3. No markdown. "+feedback,"arithmetic program",deadline);
+       },75,3,deadline);
+       String artifact=ProposalArtifact.save(new Workspace(getFilesDir()),report.toString());
+       result="Test arithmétique : "+report.toString()+"\nRapport : "+artifact;
+     }catch(Exception e){result="Test bloqué : "+e.getClass().getSimpleName();}
+     final String message=result;runOnUiThread(()->{if(!isDestroyed()){status.setText(message);repair.setEnabled(true);plan.setEnabled(true);test.setEnabled(true);}});
+   }).start();
+ });
  plan.setOnClickListener(v->{
    String goal=mission.getText().toString().trim();
    String token=key.getText().toString().trim();
@@ -43,7 +63,7 @@ public class MainActivity extends Activity {
    }).start();
  });
  }
- private boolean reserveQuota(){
+ private synchronized boolean reserveQuota(){
    String day=java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
    android.content.SharedPreferences p=getSharedPreferences("quota",0);
    int used=day.equals(p.getString("day",""))?p.getInt("used",0):0;
