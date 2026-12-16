@@ -20,7 +20,27 @@ public class MainActivity extends Activity {
  free=new CheckBox(this); free.setText("Je confirme utiliser le forfait gratuit Groq"); l.addView(free);
  test=new Button(this); test.setText("Tester la connexion"); l.addView(test);
  status=new TextView(this); status.setText("Clé conservée uniquement en mémoire. Moteur de missions non intégré à Android."); l.addView(status); setContentView(l);
- test.setOnClickListener(v->start()); }
+ test.setOnClickListener(v->start());
+ Button audit=new Button(this);audit.setText("Mission locale : audit et vérification");l.addView(audit);
+ audit.setOnClickListener(v->runLocalAudit(audit));
+ }
+ private void runLocalAudit(Button button){
+   button.setEnabled(false);status.setText("Audit local en cours…");
+   new Thread(()->{
+     String result;
+     try(MissionStore store=new MissionStore(this)){
+       java.io.File apk=new java.io.File(getApplicationInfo().sourceDir);
+       long deadline=System.nanoTime()+30000000000L;
+       String proof=LocalAudit.inspect(apk,deadline);
+       if(!LocalAudit.verify(apk,proof,deadline))throw new java.io.IOException("Verification failed");
+       String project="self-audit:"+new JSONObject(proof).getString("sha256");
+       int checkpoint=store.checkpoint(project);
+       if(checkpoint==0&&!store.advance(project,0,proof))throw new java.io.IOException("Checkpoint conflict");
+       result="Audit réel vérifié et enregistré. Étape 1/12. SHA-256 : "+new JSONObject(proof).getString("sha256");
+     }catch(Exception e){result="Audit bloqué : "+e.getClass().getSimpleName();}
+     final String message=result;runOnUiThread(()->{if(!isDestroyed()){status.setText(message);button.setEnabled(true);}});
+   }).start();
+ }
  private void start(){ if(!free.isChecked() || key.getText().toString().trim().isEmpty()){status.setText("Clé et confirmation requises.");return;}
  String day=java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString(); android.content.SharedPreferences p=getSharedPreferences("quota",0); int used=day.equals(p.getString("day",""))?p.getInt("used",0):0;
  if(used>=3){status.setText("Limite locale quotidienne atteinte.");return;}
