@@ -175,7 +175,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                         Spacer(Modifier.height(2.dp))
                         if (showSong) {
                             TextButton(onClick = { showSong = false }) { Text("Retour à la création") }
-                            Text("Clip musical", style = MaterialTheme.typography.headlineSmall)
+                            Text("Storyboard et planches illustrées", style = MaterialTheme.typography.headlineSmall)
                             KarmaSongPanel(
                                 onImage = { prompt ->
                                     viewModel.setDomain(AppDomain.ImageStudio)
@@ -191,6 +191,23 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                         .toInt().coerceIn(1, 180)
                                     showSong = false
                                 },
+                                onConfigureImages = {
+                                    viewModel.setDomain(AppDomain.ImageStudio)
+                                    showAdvanced = true
+                                },
+                                imageBackendName = state.imageBackend.name,
+                                onBoardImage = viewModel::enqueueStoryboardImage,
+                                onCancelBoardImage = viewModel::cancelJob,
+                                onAnimateCase = { path, shot ->
+                                    viewModel.setVideoInputImage(Uri.fromFile(File(path)))
+                                    viewModel.setVideoPrompt(shot.motion)
+                                    // Start with a short preview; the long WAN sequence requires further device validation.
+                                    fiveSeconds = false
+                                    durationSeconds = (((shot.cue.endMs - shot.cue.startMs) + 999) / 1000)
+                                        .toInt().coerceIn(1, 180)
+                                    showSong = false
+                                },
+                                jobs = state.jobs,
                                 busy = state.activeTask != null,
                                 generated = state.jobs.asSequence().mapNotNull { it.outputPath }
                                     .distinct().map(::File).filter(File::isFile).toList().takeLast(120).map(Uri::fromFile)
@@ -200,7 +217,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                             when (tab) {
                                 StudioTab.Create -> {
                                     OutlinedButton(onClick = { showSong = true }, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Créer un clip musical")
+                                        Text("Créer un storyboard / une planche")
                                     }
                                     CreatePage(
                                         state, viewModel, profile, { profile = it }, fiveSeconds,
@@ -532,7 +549,7 @@ private fun videoDetails(video: VideoItem): String =
     if (video.fps > 0) "${video.resolution} · ${video.fps} i/s" else video.resolution
 
 @Composable
-private fun StudioImage(uri: Uri?, description: String?, modifier: Modifier, scale: ContentScale) {
+internal fun StudioImage(uri: Uri?, description: String?, modifier: Modifier, scale: ContentScale) {
     val context = LocalContext.current
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, uri) {
         value = null

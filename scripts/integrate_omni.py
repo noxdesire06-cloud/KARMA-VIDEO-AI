@@ -38,7 +38,7 @@ edit(k, '                        QwenApp(viewModel, llmViewModel, decisionViewMo
      """                        KarmaStudio(appState, viewModel) {
                             QwenApp(viewModel, llmViewModel, decisionViewModel, hubViewModel, kbViewModel)
                         }""")
-for name, package in [("KarmaStudio", "ui"), ("KarmaSongPanel", "ui"), ("KarmaClipPlan", "data"), ("KarmaRhythm", "data"), ("KarmaAudioAnalysis", "data"), ("KarmaVideoProfile", "data")]:
+for name, package in [("KarmaStudio", "ui"), ("KarmaSongPanel", "ui"), ("KarmaBoardPanel", "ui"), ("KarmaClipPlan", "data"), ("KarmaRhythm", "data"), ("KarmaAudioAnalysis", "data"), ("KarmaVideoProfile", "data")]:
     shutil.copy2(karma / f"native-ui/{name}.kt", app / f"src/main/java/com/tiggy/qwenimage/{package}/{name}.kt")
 # Disable upstream self-update entry point at the manifest level: this APK uses KARMA releases.
 edit(m, '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />', '')
@@ -57,6 +57,38 @@ for old, new in [
     edit(v, old, new)
 vm = app / "src/main/java/com/tiggy/qwenimage/QwenViewModel.kt"
 edit(vm, ".getOrDefault(AppDomain.Conversation),", ".getOrDefault(AppDomain.VideoStudio),")
+# Reuse the existing serial image queue, without altering the manual image editor's draft.
+source = vm.read_text()
+start = source.index("    fun enqueue() {")
+end = source.index("    fun clearError()", start)
+enqueue = source[start:end]
+enqueue = enqueue.replace("    fun enqueue() {\n        val current = _state.value", """    fun enqueue() { enqueueImage(null) }
+
+    fun enqueueStoryboardImage(prompt: String): String? {
+        require(prompt.isNotBlank())
+        return enqueueImage(prompt)
+    }
+
+    private fun enqueueImage(storyboardPrompt: String?): String? {
+        val state = _state.value
+        val current = if (storyboardPrompt == null) state else state.copy(
+            settings = state.settings.copy(prompt = storyboardPrompt, mode = GenerationMode.TextToImage,
+                transparent = false, inputUri = null, inputUri2 = null),
+            mossSettings = state.mossSettings.copy(prompt = storyboardPrompt),
+            customSdSettings = state.customSdSettings.copy(prompt = storyboardPrompt, inputImageUri = null)
+        )""")
+enqueue = enqueue.replace("                    return\n", "                    return null\n")
+for field in ("settings", "mossSettings", "customSdSettings"):
+    enqueue = enqueue.replace(f"{field} = if (current.imageBackend", f"{field} = if (storyboardPrompt == null && current.imageBackend")
+enqueue = enqueue.replace("        if (accepted) queue.trySend(job)", """        if (!accepted) return null
+        if (queue.trySend(job).isFailure) {
+            updateJob(job.id) { it.copy(state = "failed", error = "File de génération fermée") }
+            return null
+        }
+        return job.id""")
+assert "private fun enqueueImage" in enqueue and "return job.id" in enqueue
+vm.write_text(source[:start] + enqueue + source[end:])
+
 
 # Omni's pinned OpenCL backend supports Adreno and Intel. Route WAN on
 # MT6989 (Dimensity 9300/9300+, Immortalis-G720) through its existing CPU path.

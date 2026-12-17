@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.tiggy.qwenimage.data.KarmaClipPlan
 import com.tiggy.qwenimage.data.analyzeKarmaAudio
 import com.tiggy.qwenimage.data.ClipShot
+import com.tiggy.qwenimage.data.GenerationJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,7 +37,13 @@ private fun parseAccents(values: String?): LongArray =
     values.orEmpty().split(',').mapNotNull(String::toLongOrNull).toLongArray()
 
 @Composable
-internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> Unit, busy: Boolean, generated: List<Uri>) {
+internal fun KarmaSongPanel(
+    onImage: (String) -> Unit, onMotion: (ClipShot) -> Unit,
+    onConfigureImages: () -> Unit, imageBackendName: String,
+    onBoardImage: (String) -> String?, onCancelBoardImage: (String) -> Unit,
+    onAnimateCase: (String, ClipShot) -> Unit,
+    jobs: List<GenerationJob>, busy: Boolean, generated: List<Uri>
+) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("karma_song_draft", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -134,7 +141,11 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
         })
     }
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), ::assembleImages)
-    Text("Ajoute des paroles ou des repères pour préparer les scènes.")
+    Text("Ajoute un scénario, des paroles ou des indications de scène.")
+    Text("Moteur d’images local : $imageBackendName", style = MaterialTheme.typography.bodyMedium)
+    OutlinedButton(onClick = onConfigureImages, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text("Configurer le moteur d’images")
+    }
     OutlinedButton(onClick = { pickSong.launch(arrayOf("audio/*")) }, enabled = !loading) {
         Text(if (loading) "Analyse du morceau…" else if (songName.isBlank()) "Importer le morceau" else "Changer de morceau")
     }
@@ -193,7 +204,7 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
     OutlinedTextField(identity, { identity = it.take(300); shots = emptyList() },
         label = { Text("Personnage / détails à garder") }, modifier = Modifier.fillMaxWidth())
     Button(onClick = ::makePlan, enabled = !loading && lyrics.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-        Text("Préparer les scènes")
+        Text("Créer le storyboard")
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     shots.forEachIndexed { index, shot ->
@@ -202,6 +213,9 @@ internal fun KarmaSongPanel(onImage: (String) -> Unit, onMotion: (ClipShot) -> U
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { expanded = if (expanded == index) null else index }) { Text("Scène ${index + 1} · $range") }
                 if (expanded == index) {
+                    KarmaBoardPanel(shot, jobs, busy, onBoardImage, onCancelBoardImage) { path ->
+                        onAnimateCase(path, shot)
+                    }
                     Text(shot.image)
                     shot.poses.forEachIndexed { index, prompt ->
                         OutlinedButton(onClick = { onImage(prompt) }, enabled = !busy) {
