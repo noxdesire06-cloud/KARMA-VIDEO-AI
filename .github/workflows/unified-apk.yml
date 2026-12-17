@@ -74,7 +74,7 @@ jobs:
         run: |
           (cd unified-jni && sha256sum -c sha256.txt)
           install -m 755 unified-jni/output/libkarma_unified_jni.so native/app/src/main/jniLibs/arm64-v8a/
-          python3 scripts/integrate_unified_worker.py native/app
+          python3 scripts/integrate_unified_worker.py native/app "${{ matrix.backend }}"
       - name: Isolate experimental package
         run: echo "KARMA_APPLICATION_ID=ai.karma.video.unified.${{ matrix.backend }}" >> "$GITHUB_ENV"
       - name: Test and assemble
@@ -103,11 +103,29 @@ jobs:
               for engine in ("libsd_jni.so", "libyue2_jni.so", "libomni_llm.so", "libkarma_unified_jni.so"):
                   assert f"lib/arm64-v8a/{engine}" in libs, f"Missing native engine: {engine}"
               for n in libs:
-                  h = z.read(n)[:64]
-                  assert h[:4] == b"\x7fELF" and h[4] == 2 and struct.unpack_from("<H", h, 18)[0] == 183, n
+                  h = z.read(n)
+                  assert h[:4] == b"\x7fELF" and h[4] == 2 and h[5] == 1 and struct.unpack_from("<H", h, 18)[0] == 183, n
+                  phoff = struct.unpack_from("<Q", h, 32)[0]
+                  entsize, count = struct.unpack_from("<HH", h, 54)
+                  assert entsize >= 56 and count > 0, n
+                  loads = [struct.unpack_from("<IIQQQQQQ", h, phoff + entsize*i) for i in range(count) if struct.unpack_from("<I", h, phoff + entsize*i)[0] == 1]
+                  assert loads and all(p[7] >= 16384 and p[2] % 16384 == p[3] % 16384 for p in loads), f"Invalid ELF 16K alignment: {n}"
+                  print(n, "PT_LOAD alignments:", [p[7] for p in loads])
+              assert z.read("assets/karma_unified_backend.txt").decode().strip() in ("cpu", "vulkan")
               print("Verified ARM64 ELF libraries:", *libs, sep="\n")
           PY
+          unzip -p "$APK" lib/arm64-v8a/libkarma_unified_jni.so > packaged-unified.so
+          readelf --wide --dyn-syms packaged-unified.so > packaged-symbols.txt
+          grep -q 'Java_com_tiggy_qwenimage_engine_UnifiedNativeBridge_nativeRun' packaged-symbols.txt
+          readelf -d packaged-unified.so | tee packaged-dependencies.txt
+          python3 - <<'PY'
+          import re
+          needed = set(re.findall(r"Shared library: \[([^\]]+)\]", open("packaged-dependencies.txt").read()))
+          system = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libvulkan.so"}
+          assert needed and needed <= system, f"Unexpected native dependencies: {needed - system}"
+          PY
           mkdir -p dist
+          cp packaged-dependencies.txt dist/
           cp "$APK" dist/KARMA-VIDEO-AI-local-test.apk
           cp apk-badging.txt dist/
           cd dist

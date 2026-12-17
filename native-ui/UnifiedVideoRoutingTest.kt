@@ -1,0 +1,38 @@
+package com.tiggy.qwenimage.engine
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+class UnifiedVideoRoutingTest {
+    @Test fun explicitBackendsKeepDiskResidencyAndCpuVae() {
+        val image = File.createTempFile("karma-reference", ".png")
+        try {
+            val options = SdCliVideoOptions(
+                diffusionModel = File("dit.gguf"), textEncoder = File("t5.gguf"), vae = File("vae.gguf"),
+                output = File("video.webm"), prompt = "test", width = 256, height = 448,
+                frames = 5, fps = 16, steps = 1, seed = 42, shift = 5f, initImage = image,
+                useOpenCl = true, threads = 8, maxVramGb = 6f
+            )
+            for (backend in listOf("cpu", "vulkan")) {
+                val command = UnifiedVideoRouting.command(options, backend)
+                fun value(flag: String) = command[command.indexOf(flag) + 1]
+                assertEquals(if (backend == "vulkan") "all=cpu,diffusion=vulkan0" else "cpu", value("--backend"))
+                assertEquals("disk", value("--params-backend"))
+                assertEquals("4", value("-t"))
+                assertTrue(command.contains("--vae-tiling"))
+                assertFalse(command.contains("--max-vram"))
+                assertFalse(command.contains("--offload-to-cpu"))
+                assertFalse(command.contains("--diffusion-fa"))
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                UnifiedVideoRouting.command(options.copy(frames = 29), "vulkan")
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                UnifiedVideoRouting.command(options, "opencl")
+            }
+        } finally {
+            image.delete()
+        }
+    }
+}
