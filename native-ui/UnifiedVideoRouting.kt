@@ -28,6 +28,18 @@ internal object UnifiedVideoRouting {
         requested in setOf("cpu", "vulkan") &&
             resolve(requested, installedBackends(context), hasVulkan(context)) == requested
 
+    /** sd_list_devices returns one canonical device name and description separated by a tab. */
+    fun devicePresent(list: String, backend: String): Boolean {
+        val name = when (backend) {
+            "cpu" -> "cpu"
+            "vulkan" -> "vulkan0"
+            else -> return false
+        }
+        return list.lineSequence().any { line ->
+            '\t' in line && line.substringBefore('\t').trim().equals(name, ignoreCase = true)
+        }
+    }
+
     fun command(options: SdCliVideoOptions, backend: String): List<String> {
         require(backend == "cpu" || backend == "vulkan")
         require(options.arch == VideoModelArch.WAN)

@@ -34,9 +34,9 @@ if [[ "$backend" == dual ]]; then
   run_probe "$class#cpuVersionProbeCompletesInIsolatedWorker" "$out/jni-cpu.txt"
   if grep -Fq 'android.hardware.vulkan.level' "$out/vulkan-features.txt"; then
     run_probe "$class#vulkanVersionProbeCompletesInIsolatedWorker" "$out/jni-vulkan.txt"
-    printf '%s\n' "CPU and Vulkan JNI version probes passed; video generation and performance NOT tested." | tee "$out/result.txt"
+    printf '%s\n' "CPU and Vulkan JNI version and device enumeration probes passed; video generation and performance NOT tested." | tee "$out/result.txt"
   else
-    printf '%s\n' "CPU JNI version probe passed; Vulkan skipped (feature unavailable); video generation and performance NOT tested." | tee "$out/result.txt"
+    printf '%s\n' "CPU JNI version and device enumeration probes passed; Vulkan skipped (feature unavailable); video generation and performance NOT tested." | tee "$out/result.txt"
   fi
 else
   run_probe "$class" "$out/jni-test.txt"

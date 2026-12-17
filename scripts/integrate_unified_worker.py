@@ -19,7 +19,7 @@ def replace_once(text, old, new):
 p = replace_once(protocol.read_text(), 'const val ENGINE_SD = "sd"',
     'const val ENGINE_SD = "sd"\n    const val ENGINE_UNIFIED_CPU = "unified_cpu"\n    const val ENGINE_UNIFIED_VULKAN = "unified_vulkan"')
 s = replace_once(service.read_text(), 'InferenceWorkerProtocol.ENGINE_SD ->',
-    'InferenceWorkerProtocol.ENGINE_UNIFIED_CPU ->\n                        UnifiedNativeBridge.run("cpu", args)\n                    InferenceWorkerProtocol.ENGINE_UNIFIED_VULKAN ->\n                        UnifiedNativeBridge.run("vulkan", args)\n                    InferenceWorkerProtocol.ENGINE_SD ->')
+    'InferenceWorkerProtocol.ENGINE_UNIFIED_CPU ->\n                        UnifiedNativeBridge.run("cpu", args, callback)\n                    InferenceWorkerProtocol.ENGINE_UNIFIED_VULKAN ->\n                        UnifiedNativeBridge.run("vulkan", args, callback)\n                    InferenceWorkerProtocol.ENGINE_SD ->')
 shutil.copy2(repo / "native-ui/UnifiedNativeBridge.kt", engine / "UnifiedNativeBridge.kt")
 protocol.write_text(p)
 service.write_text(s)
@@ -178,7 +178,8 @@ edit(video, '            engine = InferenceWorkerProtocol.ENGINE_SD,',
             },''')
 edit(video, '        if (exitCode != 0 || options.output.length() < 1024L) {',
     '''        if (experimental && exitCode != 0) {
-            throw IOException("Échec du moteur expérimental (code $exitCode). Relance avec le moteur historique si nécessaire.")
+            val detail = synchronized(tailLock) { outputTail.replace(ANSI, "").trim().takeLast(3500) }
+            throw IOException("Échec du moteur expérimental (code $exitCode). Relance avec le moteur historique si nécessaire.\\n$detail")
         }
         if (experimental && !WanSequence.isComplete(options.output, options.frames, needsOverlap = false)) {
             throw IOException("Le moteur expérimental n’a pas produit le nombre attendu d’images VP8.")
@@ -191,6 +192,54 @@ edit(video, '                    useOpenCl -> "OpenCL DiT / CPU VAE"',
     '                    job.unifiedBackend.isNotEmpty() -> "JNI expérimental ${job.unifiedBackend}"\n                    useOpenCl -> "OpenCL DiT / CPU VAE"')
 edit(service, 'backend == "vulkan" -> metrics.put("backend", "vulkan")',
     'backend == "vulkan" || backend?.contains("diffusion=vulkan0") == true -> metrics.put("backend", "vulkan")')
+edit(service, '                engine == InferenceWorkerProtocol.ENGINE_YUE2 -> "music"',
+    '''                args.getOrNull(1) in listOf("--version", "--karma-probe-devices") -> "probe"
+                engine == InferenceWorkerProtocol.ENGINE_YUE2 -> "music"''')
+edit(service, '            val backend = argument("--backend")',
+    '''            val backend = argument("--backend") ?: when (engine) {
+                InferenceWorkerProtocol.ENGINE_UNIFIED_CPU -> "cpu"
+                InferenceWorkerProtocol.ENGINE_UNIFIED_VULKAN -> "vulkan"
+                else -> null
+            }''')
+edit(service, '                "--video-frames" to "requested_frames")',
+    '                "--video-frames" to "requested_frames", "--fps" to "fps")')
+edit(service, '            val measurement = KarmaMeasurements.start(this, "native_inference", metrics)',
+    '''            argument("--seed")?.toLongOrNull()?.let { metrics.put("seed", it) }
+            argument("--flow-shift")?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { metrics.put("flow_shift", it) }
+            val measurement = KarmaMeasurements.start(this, "native_inference", metrics)''')
+edit(service, '            activeMeasurement = measurement\n            try {',
+    '''            activeMeasurement = measurement
+            val thermalActive = AtomicBoolean(
+                android.os.Build.VERSION.SDK_INT >= 29 &&
+                    engine in setOf(InferenceWorkerProtocol.ENGINE_UNIFIED_CPU, InferenceWorkerProtocol.ENGINE_UNIFIED_VULKAN) &&
+                    kind == "video"
+            )
+            val thermalWatch = object : Runnable {
+                override fun run() {
+                    if (!thermalActive.get() || !jobRunning.get()) return
+                    val manager = getSystemService(android.os.PowerManager::class.java)
+                    val status = runCatching { manager?.currentThermalStatus }.getOrNull()
+                    if (status != null && status >= android.os.PowerManager.THERMAL_STATUS_SEVERE &&
+                        thermalActive.compareAndSet(true, false)) {
+                        measurement.finish("thermal_stop", null)
+                        sendFailure(replyTo, "Le téléphone chauffe trop. Génération expérimentale interrompue ; laisse-le refroidir.")
+                        Process.killProcess(Process.myPid())
+                        return
+                    }
+                    if (thermalActive.get()) mainHandler.postDelayed(this, 2000L)
+                }
+            }
+            if (thermalActive.get()) mainHandler.postDelayed(thermalWatch, 2000L)
+            try {''')
+edit(service, '                measurement.finish(if (exitCode == 0) "ok" else "error",',
+    '''                thermalActive.set(false)
+                mainHandler.removeCallbacks(thermalWatch)
+                measurement.finish(if (exitCode == 0) "ok" else "error",''')
+edit(service, '                measurement.finish("error", null)\n                activeMeasurement = null',
+    '''                thermalActive.set(false)
+                mainHandler.removeCallbacks(thermalWatch)
+                measurement.finish("error", null)
+                activeMeasurement = null''')
 
 print("Combined CPU/Vulkan worker routing installed in distinct processes; historical routing unchanged.")
 

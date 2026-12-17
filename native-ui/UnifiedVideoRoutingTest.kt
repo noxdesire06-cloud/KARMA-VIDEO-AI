@@ -5,6 +5,14 @@ import org.junit.Test
 import java.io.File
 
 class UnifiedVideoRoutingTest {
+    @Test fun identifiesCanonicalNativeDeviceNamesNotDescriptions() {
+        val devices = "CPU\tARM CPU\nVulkan0\tImmortalis-G720\n"
+        assertTrue(UnifiedVideoRouting.devicePresent(devices, "cpu"))
+        assertTrue(UnifiedVideoRouting.devicePresent(devices, "vulkan"))
+        assertFalse(UnifiedVideoRouting.devicePresent("CPU\tVulkan0 advertised only\n", "vulkan"))
+        assertFalse(UnifiedVideoRouting.devicePresent("Vulkan1\tOther GPU\n", "vulkan"))
+        assertFalse(UnifiedVideoRouting.devicePresent("", "cpu"))
+    }
     @Test fun combinedBackendSelectionIsConservativeAndExplicit() {
         val installed = setOf("cpu", "vulkan")
         assertEquals("", UnifiedVideoRouting.resolve("", installed, true))

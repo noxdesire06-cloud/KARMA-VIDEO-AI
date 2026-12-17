@@ -169,7 +169,7 @@ public final class KarmaMeasurements {
                         .put("started_epoch_ms", timestamp).put("elapsed_ms", elapsed)
                         .put("android_api", Build.VERSION.SDK_INT).put("device_model", Build.MODEL)
                         .put("abi", Build.SUPPORTED_ABIS[0])
-                        .put("process", android.app.Application.getProcessName().endsWith(":engine") ? "engine" : "app")
+                        .put("process", processRole())
                         .put("sample_interval_ms", SAMPLE_MS).put("samples", sampleCount)
                         .put("peak_sampled_process_rss_kib", peakRssKiB >= 0 ? peakRssKiB : JSONObject.NULL)
                         .put("peak_android_thermal_status", peakThermalStatus >= 0 ? peakThermalStatus : JSONObject.NULL)
@@ -194,5 +194,12 @@ public final class KarmaMeasurements {
                 Log.w("KarmaMeasurements", "Could not save a local measurement", e);
             }
         }
+    }
+
+    private static String processRole() {
+        String name = android.app.Application.getProcessName();
+        if (name.endsWith(":engine_unified_cpu")) return "engine_unified_cpu";
+        if (name.endsWith(":engine_unified_vulkan")) return "engine_unified_vulkan";
+        return name.endsWith(":engine") ? "engine" : "app";
     }
 }

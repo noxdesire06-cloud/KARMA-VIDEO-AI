@@ -6,6 +6,9 @@ on:
       - '.github/workflows/unified-apk.yml'
       - 'scripts/integrate_unified_worker.py'
       - 'scripts/integrate_omni.py'
+      - 'scripts/native/unified_runtime_probe.c'
+      - 'scripts/tests/test_unified_runtime_probe.py'
+      - 'app/src/main/java/ai/karma/video/KarmaMeasurements.java'
       - 'native-ui/**'
       - 'patches/**'
   workflow_dispatch:
@@ -30,6 +33,8 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v4
+      - name: Test runtime probe on host
+        run: python3 scripts/tests/test_unified_runtime_probe.py -v
       - name: Fetch and integrate pinned engine
         run: |
           python3 -m py_compile scripts/integrate_omni.py
@@ -81,14 +86,16 @@ jobs:
             (cd "unified-jni-$backend" && sha256sum -c sha256.txt)
             install -m 755 "unified-jni-$backend/output/libkarma_unified_jni.so" "native/app/src/main/jniLibs/arm64-v8a/libkarma_unified_$backend.so"
           done
+          TOOLCHAIN="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$TOOLCHAIN/aarch64-linux-android28-clang" -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared             -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,-soname,libkarma_unified_runtime.so             scripts/native/unified_runtime_probe.c -ldl -o native/app/src/main/jniLibs/arm64-v8a/libkarma_unified_runtime.so
           python3 scripts/integrate_unified_worker.py native/app
       - name: Isolate experimental package
         run: echo "KARMA_APPLICATION_ID=ai.karma.video.unified" >> "$GITHUB_ENV"
       - name: Test and assemble
         working-directory: native
         env:
-          KARMA_VERSION_BASE: '240000'
-          KARMA_VERSION_SERIES: '2.4'
+          KARMA_VERSION_BASE: '250000'
+          KARMA_VERSION_SERIES: '2.5'
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
       - name: Verify and package
         run: |
@@ -107,7 +114,7 @@ jobs:
               assert "assets/wan_video.json" in names
               libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
               assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs)
-              for engine in ("libsd_jni.so", "libyue2_jni.so", "libomni_llm.so", "libkarma_unified_cpu.so", "libkarma_unified_vulkan.so"):
+              for engine in ("libsd_jni.so", "libyue2_jni.so", "libomni_llm.so", "libkarma_unified_cpu.so", "libkarma_unified_vulkan.so", "libkarma_unified_runtime.so"):
                   assert f"lib/arm64-v8a/{engine}" in libs, f"Missing native engine: {engine}"
               for n in libs:
                   h = z.read(n)
@@ -126,8 +133,15 @@ jobs:
             unzip -p "$APK" "lib/arm64-v8a/libkarma_unified_$backend.so" > "packaged-$backend.so"
             readelf --wide --dyn-syms "packaged-$backend.so" > "packaged-$backend-symbols.txt"
             grep -q 'Java_com_tiggy_qwenimage_engine_UnifiedNativeBridge_nativeRun' "packaged-$backend-symbols.txt"
+            grep -Eq 'GLOBAL +DEFAULT +[0-9]+ +sd_list_devices$' "packaged-$backend-symbols.txt"
             readelf -d "packaged-$backend.so" | tee "packaged-$backend-dependencies.txt"
           done
+          unzip -p "$APK" lib/arm64-v8a/libkarma_unified_runtime.so > packaged-runtime.so
+          readelf --wide --dyn-syms packaged-runtime.so > packaged-runtime-symbols.txt
+          for symbol in nativeListDevices nativeFlushOutput; do
+            grep -Eq "GLOBAL +DEFAULT +[0-9]+ +Java_com_tiggy_qwenimage_engine_UnifiedNativeBridge_${symbol}$" packaged-runtime-symbols.txt
+          done
+          readelf -d packaged-runtime.so | tee packaged-runtime-dependencies.txt
           python3 - <<'PY'
           import re
           system = {"libc.so", "libm.so", "libdl.so", "liblog.so"}
@@ -135,6 +149,8 @@ jobs:
               needed = set(re.findall(r"Shared library: \[([^\]]+)\]", open(f"packaged-{backend}-dependencies.txt").read()))
               expected = system | ({"libvulkan.so"} if backend == "vulkan" else set())
               assert needed == expected, f"Unexpected {backend} native dependencies: {needed}"
+          runtime = set(re.findall(r"Shared library: \[([^\]]+)\]", open("packaged-runtime-dependencies.txt").read()))
+          assert runtime <= system and "libc.so" in runtime, f"Unexpected runtime dependencies: {runtime}"
           PY
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > apk-manifest.txt
           grep -q 'engine_unified_cpu' apk-manifest.txt
