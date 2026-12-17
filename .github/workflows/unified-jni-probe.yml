@@ -70,11 +70,12 @@ jobs:
           cp "$lib" output/
           readelf -h "$lib" | tee elf.txt
           grep -q AArch64 elf.txt
-          readelf -Ws "$lib" > symbols.txt
-          grep -q Java_com_tiggy_qwenimage_engine_UnifiedNativeBridge_nativeRun symbols.txt
-          readelf -d "$lib" > dependencies.txt
-          readelf -lW "$lib" > segments.txt
-          awk '$1=="LOAD" {n++; if ($NF+0 < 16384) bad=1} END {exit (n==0 || bad)}' segments.txt
+          readelf --wide --dyn-syms "$lib" > symbols.txt
+          grep Java_com_tiggy_qwenimage_engine_UnifiedNativeBridge_nativeRun symbols.txt || { echo "JNI export missing"; exit 1; }
+          readelf -d "$lib" | tee dependencies.txt
+          readelf -lW "$lib" | tee segments.txt
+          python3 -c 'import sys; a=[int(l.split()[-1],16) for l in open("segments.txt") if l.split() and l.split()[0]=="LOAD"]; print("LOAD alignments:",a); sys.exit(not a or min(a)<16384)'
+          "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded output/libkarma_unified_jni.so
           sha256sum output/libkarma_unified_jni.so > sha256.txt
       - uses: actions/upload-artifact@v4
         with:
