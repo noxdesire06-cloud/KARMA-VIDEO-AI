@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Run only on an explicitly selected ARM64 test device. No model downloads.
 set -euo pipefail
-[[ $# == 5 ]] || { echo "Usage: $0 SERIAL cpu|vulkan APP_DIR TEST_APK OUTPUT_DIR" >&2; exit 2; }
+[[ $# == 5 ]] || { echo "Usage: $0 SERIAL dual|cpu|vulkan APP_DIR TEST_APK OUTPUT_DIR" >&2; exit 2; }
 serial=$1; backend=$2; app=$3; testapk=$4; out=$5
-[[ "$backend" == cpu || "$backend" == vulkan ]] || exit 2
-package="ai.karma.video.unified.$backend"
+case "$backend" in
+  dual) package="ai.karma.video.unified" ;;
+  cpu|vulkan) package="ai.karma.video.unified.$backend" ;;
+  *) exit 2 ;;
+esac
 device() { adb -s "$serial" "$@"; }
 mkdir -p "$out"
 [[ "$(device get-state)" == device ]]
@@ -20,7 +23,22 @@ device shell pm list features | grep -i vulkan > "$out/vulkan-features.txt" || t
 device install -r "$apk"
 device install -r "$testapk"
 device shell pm list instrumentation | grep -F "$package.test/androidx.test.runner.AndroidJUnitRunner (target=$package)"
-device shell am instrument -w -e class com.tiggy.qwenimage.engine.UnifiedWorkerAndroidTest "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/jni-test.txt"
-grep -Eq 'OK \(1 test\)' "$out/jni-test.txt"
-! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/jni-test.txt"
-printf '%s\n' "JNI version probe passed; video generation and performance NOT tested." | tee "$out/result.txt"
+run_probe() {
+  local test=$1 log=$2
+  device shell am instrument -w -e class "$test" "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log"
+  grep -Eq 'OK \(1 test\)' "$log"
+  ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$log"
+}
+class=com.tiggy.qwenimage.engine.UnifiedWorkerAndroidTest
+if [[ "$backend" == dual ]]; then
+  run_probe "$class#cpuVersionProbeCompletesInIsolatedWorker" "$out/jni-cpu.txt"
+  if grep -Fq 'android.hardware.vulkan.level' "$out/vulkan-features.txt"; then
+    run_probe "$class#vulkanVersionProbeCompletesInIsolatedWorker" "$out/jni-vulkan.txt"
+    printf '%s\n' "CPU and Vulkan JNI version probes passed; video generation and performance NOT tested." | tee "$out/result.txt"
+  else
+    printf '%s\n' "CPU JNI version probe passed; Vulkan skipped (feature unavailable); video generation and performance NOT tested." | tee "$out/result.txt"
+  fi
+else
+  run_probe "$class" "$out/jni-test.txt"
+  printf '%s\n' "JNI version probe passed; video generation and performance NOT tested." | tee "$out/result.txt"
+fi

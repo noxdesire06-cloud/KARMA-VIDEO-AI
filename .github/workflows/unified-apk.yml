@@ -12,14 +12,13 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: unified-experimental-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: [cpu, vulkan]
     env:
       OMNI_REVISION: b2caa7ca50dfa3f33827f05e2ba251285d36d576
       NDK_VERSION: 28.2.13676358
@@ -66,22 +65,30 @@ jobs:
           bash scripts/build_yue2_android.sh
       - uses: actions/download-artifact@v4
         with:
-          name: jni-arm64-${{ matrix.backend }}
+          name: jni-arm64-cpu
           run-id: 49939835842
           github-token: ${{ github.token }}
-          path: unified-jni
-      - name: Install verified experimental library
+          path: unified-jni-cpu
+      - uses: actions/download-artifact@v4
+        with:
+          name: jni-arm64-vulkan
+          run-id: 49939835842
+          github-token: ${{ github.token }}
+          path: unified-jni-vulkan
+      - name: Install both verified experimental libraries
         run: |
-          (cd unified-jni && sha256sum -c sha256.txt)
-          install -m 755 unified-jni/output/libkarma_unified_jni.so native/app/src/main/jniLibs/arm64-v8a/
-          python3 scripts/integrate_unified_worker.py native/app "${{ matrix.backend }}"
+          for backend in cpu vulkan; do
+            (cd "unified-jni-$backend" && sha256sum -c sha256.txt)
+            install -m 755 "unified-jni-$backend/output/libkarma_unified_jni.so" "native/app/src/main/jniLibs/arm64-v8a/libkarma_unified_$backend.so"
+          done
+          python3 scripts/integrate_unified_worker.py native/app
       - name: Isolate experimental package
-        run: echo "KARMA_APPLICATION_ID=ai.karma.video.unified.${{ matrix.backend }}" >> "$GITHUB_ENV"
+        run: echo "KARMA_APPLICATION_ID=ai.karma.video.unified" >> "$GITHUB_ENV"
       - name: Test and assemble
         working-directory: native
         env:
-          KARMA_VERSION_BASE: '230000'
-          KARMA_VERSION_SERIES: '2.3'
+          KARMA_VERSION_BASE: '240000'
+          KARMA_VERSION_SERIES: '2.4'
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
       - name: Verify and package
         run: |
@@ -100,7 +107,7 @@ jobs:
               assert "assets/wan_video.json" in names
               libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
               assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs)
-              for engine in ("libsd_jni.so", "libyue2_jni.so", "libomni_llm.so", "libkarma_unified_jni.so"):
+              for engine in ("libsd_jni.so", "libyue2_jni.so", "libomni_llm.so", "libkarma_unified_cpu.so", "libkarma_unified_vulkan.so"):
                   assert f"lib/arm64-v8a/{engine}" in libs, f"Missing native engine: {engine}"
               for n in libs:
                   h = z.read(n)
@@ -111,32 +118,40 @@ jobs:
                   loads = [struct.unpack_from("<IIQQQQQQ", h, phoff + entsize*i) for i in range(count) if struct.unpack_from("<I", h, phoff + entsize*i)[0] == 1]
                   assert loads and all(p[7] >= 16384 and p[2] % 16384 == p[3] % 16384 for p in loads), f"Invalid ELF 16K alignment: {n}"
                   print(n, "PT_LOAD alignments:", [p[7] for p in loads])
-              assert z.read("assets/karma_unified_backend.txt").decode().strip() in ("cpu", "vulkan")
+              assert set(z.read("assets/karma_unified_backend.txt").decode().splitlines()) == {"cpu", "vulkan"}
+              assert "lib/arm64-v8a/libkarma_unified_jni.so" not in libs
               print("Verified ARM64 ELF libraries:", *libs, sep="\n")
           PY
-          unzip -p "$APK" lib/arm64-v8a/libkarma_unified_jni.so > packaged-unified.so
-          readelf --wide --dyn-syms packaged-unified.so > packaged-symbols.txt
-          grep -q 'Java_com_tiggy_qwenimage_engine_UnifiedNativeBridge_nativeRun' packaged-symbols.txt
-          readelf -d packaged-unified.so | tee packaged-dependencies.txt
+          for backend in cpu vulkan; do
+            unzip -p "$APK" "lib/arm64-v8a/libkarma_unified_$backend.so" > "packaged-$backend.so"
+            readelf --wide --dyn-syms "packaged-$backend.so" > "packaged-$backend-symbols.txt"
+            grep -q 'Java_com_tiggy_qwenimage_engine_UnifiedNativeBridge_nativeRun' "packaged-$backend-symbols.txt"
+            readelf -d "packaged-$backend.so" | tee "packaged-$backend-dependencies.txt"
+          done
           python3 - <<'PY'
           import re
-          needed = set(re.findall(r"Shared library: \[([^\]]+)\]", open("packaged-dependencies.txt").read()))
-          system = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libvulkan.so"}
-          assert needed and needed <= system, f"Unexpected native dependencies: {needed - system}"
+          system = {"libc.so", "libm.so", "libdl.so", "liblog.so"}
+          for backend in ("cpu", "vulkan"):
+              needed = set(re.findall(r"Shared library: \[([^\]]+)\]", open(f"packaged-{backend}-dependencies.txt").read()))
+              expected = system | ({"libvulkan.so"} if backend == "vulkan" else set())
+              assert needed == expected, f"Unexpected {backend} native dependencies: {needed}"
           PY
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > apk-manifest.txt
+          grep -q 'engine_unified_cpu' apk-manifest.txt
+          grep -q 'engine_unified_vulkan' apk-manifest.txt
           mkdir -p dist
-          cp packaged-dependencies.txt dist/
+          cp packaged-*-dependencies.txt apk-manifest.txt dist/
           cp "$APK" dist/KARMA-VIDEO-AI-local-test.apk
           cp apk-badging.txt dist/
           cd dist
           sha256sum KARMA-VIDEO-AI-local-test.apk > APK-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: KARMA-unified-${{ matrix.backend }}
+          name: KARMA-unified-dual
           path: dist/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: KARMA-unified-instrumentation-${{ matrix.backend }}
+          name: KARMA-unified-instrumentation-dual
           path: native/app/build/outputs/apk/androidTest/debug/*.apk
           if-no-files-found: error

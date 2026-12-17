@@ -3,18 +3,30 @@ package com.tiggy.qwenimage.engine
 import android.content.Context
 import android.content.pm.PackageManager
 
-/** The artifact declares exactly one experimental binary. The historical engine is always available. */
+/** The combined package contains both verified binaries. Historical routing remains the default. */
 internal object UnifiedVideoRouting {
     private const val ASSET = "karma_unified_backend.txt"
 
-    fun installedBackend(context: Context): String = runCatching {
-        context.assets.open(ASSET).bufferedReader().use { it.readText().trim() }
-            .takeIf { it == "cpu" || it == "vulkan" }.orEmpty()
-    }.getOrDefault("")
+    fun installedBackends(context: Context): Set<String> = runCatching {
+        context.assets.open(ASSET).bufferedReader().useLines { lines ->
+            lines.map(String::trim).filter { it == "cpu" || it == "vulkan" }.toSet()
+        }
+    }.getOrDefault(emptySet())
+
+    fun hasVulkan(context: Context): Boolean =
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
+
+    /** Null denotes an unavailable/unknown explicit request. Auto is conservative until parity is proven. */
+    fun resolve(requested: String, installed: Set<String>, vulkan: Boolean): String? = when (requested) {
+        "" -> ""
+        "auto", "cpu" -> "cpu".takeIf { it in installed }
+        "vulkan" -> "vulkan".takeIf { vulkan && it in installed }
+        else -> null
+    }
 
     fun supported(context: Context, requested: String): Boolean =
-        requested.isNotEmpty() && requested == installedBackend(context) &&
-            (requested != "vulkan" || context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL))
+        requested in setOf("cpu", "vulkan") &&
+            resolve(requested, installedBackends(context), hasVulkan(context)) == requested
 
     fun command(options: SdCliVideoOptions, backend: String): List<String> {
         require(backend == "cpu" || backend == "vulkan")

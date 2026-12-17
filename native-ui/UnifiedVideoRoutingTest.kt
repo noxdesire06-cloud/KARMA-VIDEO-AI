@@ -5,6 +5,17 @@ import org.junit.Test
 import java.io.File
 
 class UnifiedVideoRoutingTest {
+    @Test fun combinedBackendSelectionIsConservativeAndExplicit() {
+        val installed = setOf("cpu", "vulkan")
+        assertEquals("", UnifiedVideoRouting.resolve("", installed, true))
+        assertEquals("cpu", UnifiedVideoRouting.resolve("auto", installed, true))
+        assertEquals("cpu", UnifiedVideoRouting.resolve("auto", installed, false))
+        assertEquals("vulkan", UnifiedVideoRouting.resolve("vulkan", installed, true))
+        assertNull(UnifiedVideoRouting.resolve("vulkan", installed, false))
+        assertNull(UnifiedVideoRouting.resolve("cpu", setOf("vulkan"), true))
+        assertNull(UnifiedVideoRouting.resolve("auto", emptySet(), true))
+        assertNull(UnifiedVideoRouting.resolve("invalid", installed, true))
+    }
     @Test fun explicitBackendsKeepDiskResidencyAndCpuVae() {
         val image = File.createTempFile("karma-reference", ".png")
         try {

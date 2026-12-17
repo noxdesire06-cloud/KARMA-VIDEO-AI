@@ -3,20 +3,24 @@ package com.tiggy.qwenimage.engine
 import android.app.Application
 import android.os.Build
 
-/** Experimental native binding; never load into the main application process. */
+/** Both artifacts export the same JNI name: load exactly one in each dedicated process. */
 object UnifiedNativeBridge {
-    private var loaded = false
+    private var loadedBackend: String? = null
 
     @Synchronized
-    fun run(args: Array<String>): Int {
+    fun run(backend: String, args: Array<String>): Int {
         check(Build.VERSION.SDK_INT >= 28)
-        check(Application.getProcessName().endsWith(":engine")) {
-            "Unified native engine must run in the dedicated inference worker"
+        require(backend == "cpu" || backend == "vulkan")
+        check(Application.getProcessName().endsWith(":engine_unified_$backend")) {
+            "Unified native engine must run in its dedicated $backend inference worker"
+        }
+        check(loadedBackend == null || loadedBackend == backend) {
+            "Cannot load both experimental engines into a single process"
         }
         require(args.isNotEmpty())
-        if (!loaded) {
-            System.loadLibrary("karma_unified_jni")
-            loaded = true
+        if (loadedBackend == null) {
+            System.loadLibrary("karma_unified_$backend")
+            loadedBackend = backend
         }
         return nativeRun(args)
     }
