@@ -1,0 +1,118 @@
+name: Unified experimental APK
+on:
+  push:
+    branches: [karma/unified-android-video]
+    paths: ['.github/workflows/unified-apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [cpu, vulkan]
+    env:
+      OMNI_REVISION: b2caa7ca50dfa3f33827f05e2ba251285d36d576
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+      - name: Fetch and integrate pinned engine
+        run: |
+          python3 -m py_compile scripts/integrate_omni.py
+          git init native
+          git -C native fetch --depth 1 https://github.com/Tiggy-Chan/bako.git "$OMNI_REVISION"
+          git -C native checkout --detach FETCH_HEAD
+          git -C native submodule update --init --depth 1 third_party/stable-diffusion.cpp third_party/llama.cpp
+          git -C native/third_party/stable-diffusion.cpp submodule update --init --depth 1 ggml thirdparty/libwebp thirdparty/libwebm
+          git -C native apply "$PWD/patches/wan-pack-import.patch" "$PWD/patches/wan-mp4-export.patch"
+          git -C native apply "$PWD/patches/wan-pack-reuse.patch"
+          python3 scripts/integrate_omni.py . native
+          sed -i '/mavenCentral()/i\        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }' native/settings.gradle
+      - uses: actions/cache@v4
+        id: native-libs
+        with:
+          path: |
+            native/app/src/main/jniLibs/arm64-v8a/libsd_jni.so
+            native/app/src/main/jniLibs/arm64-v8a/libyue2_jni.so
+            native/build/sd-android/deps/opencl-headers-src/CL
+            native/build/vulkan-deps
+          key: karma-arm64-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ env.OMNI_REVISION }}-${{ hashFiles('native/app/src/main/cpp/**', 'patches/**') }}
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' "ndk;$NDK_VERSION"
+      - name: Prepare native dependencies
+        working-directory: native
+        run: bash scripts/prepare_llama.sh
+      - name: Build native inference
+        if: steps.native-libs.outputs.cache-hit != 'true'
+        working-directory: native
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          export JOBS=4
+          bash scripts/build_sd_android.sh
+          bash scripts/build_yue2_android.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: jni-arm64-${{ matrix.backend }}
+          run-id: 49939835842
+          github-token: ${{ github.token }}
+          path: unified-jni
+      - name: Install verified experimental library
+        run: |
+          (cd unified-jni && sha256sum -c sha256.txt)
+          install -m 755 unified-jni/output/libkarma_unified_jni.so native/app/src/main/jniLibs/arm64-v8a/
+          python3 scripts/integrate_unified_worker.py native/app
+      - name: Isolate experimental package
+        run: echo "KARMA_APPLICATION_ID=ai.karma.video.unified.${{ matrix.backend }}" >> "$GITHUB_ENV"
+      - name: Test and assemble
+        working-directory: native
+        env:
+          KARMA_VERSION_BASE: '230000'
+          KARMA_VERSION_SERIES: '2.3'
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Verify and package
+        run: |
+          APK=native/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
+          package=${KARMA_APPLICATION_ID:-ai.karma.video}
+          grep -Fq "package: name='$package'" apk-badging.txt
+          grep -q "launchable-activity: name='com.tiggy.qwenimage.MainActivity'" apk-badging.txt
+          python3 - <<'PY'
+          import zipfile, struct
+          with zipfile.ZipFile("native/app/build/outputs/apk/debug/app-debug.apk") as z:
+              assert z.testzip() is None
+              names = z.namelist()
+              assert "assets/wan_video.json" in names
+              libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
+              assert libs and all(n.startswith("lib/arm64-v8a/") for n in libs)
+              for engine in ("libsd_jni.so", "libyue2_jni.so", "libomni_llm.so", "libkarma_unified_jni.so"):
+                  assert f"lib/arm64-v8a/{engine}" in libs, f"Missing native engine: {engine}"
+              for n in libs:
+                  h = z.read(n)[:64]
+                  assert h[:4] == b"\x7fELF" and h[4] == 2 and struct.unpack_from("<H", h, 18)[0] == 183, n
+              print("Verified ARM64 ELF libraries:", *libs, sep="\n")
+          PY
+          mkdir -p dist
+          cp "$APK" dist/KARMA-VIDEO-AI-local-test.apk
+          cp apk-badging.txt dist/
+          cd dist
+          sha256sum KARMA-VIDEO-AI-local-test.apk > APK-SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KARMA-unified-${{ matrix.backend }}
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KARMA-unified-instrumentation-${{ matrix.backend }}
+          path: native/app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
