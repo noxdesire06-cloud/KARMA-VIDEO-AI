@@ -64,16 +64,28 @@ end = source.index("    fun clearError()", start)
 enqueue = source[start:end]
 enqueue = enqueue.replace("    fun enqueue() {\n        val current = _state.value", """    fun enqueue() { enqueueImage(null) }
 
-    fun enqueueStoryboardImage(prompt: String): String? {
-        require(prompt.isNotBlank())
-        return enqueueImage(prompt)
+    fun storyboardReferenceSupported(): Boolean {
+        val state = _state.value
+        return state.imageBackend == ImageGenerationBackend.QwenLocal &&
+            state.modelStatus?.let { it.ready && "image-edit" in it.manifest.features } == true
     }
 
-    private fun enqueueImage(storyboardPrompt: String?): String? {
+    fun enqueueStoryboardImage(prompt: String, referencePath: String?): String? {
+        require(prompt.isNotBlank())
+        val reference = referencePath?.let(::File)
+        if (referencePath != null && (reference?.isFile != true || !storyboardReferenceSupported())) {
+            showTaskError(TaskDomain.Image, "Le modèle actuel ne permet pas de reprendre cette image de référence.")
+            return null
+        }
+        return enqueueImage(prompt, reference?.let(Uri::fromFile))
+    }
+
+    private fun enqueueImage(storyboardPrompt: String?, reference: Uri? = null): String? {
         val state = _state.value
         val current = if (storyboardPrompt == null) state else state.copy(
-            settings = state.settings.copy(prompt = storyboardPrompt, mode = GenerationMode.TextToImage,
-                transparent = false, inputUri = null, inputUri2 = null),
+            settings = state.settings.copy(prompt = storyboardPrompt,
+                mode = if (reference != null) GenerationMode.ImageEdit else GenerationMode.TextToImage,
+                transparent = false, inputUri = reference, inputUri2 = null),
             mossSettings = state.mossSettings.copy(prompt = storyboardPrompt),
             customSdSettings = state.customSdSettings.copy(prompt = storyboardPrompt, inputImageUri = null)
         )""")

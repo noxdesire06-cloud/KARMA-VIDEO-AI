@@ -196,6 +196,7 @@ fun KarmaStudio(state: QwenUiState, viewModel: QwenViewModel, advanced: @Composa
                                     showAdvanced = true
                                 },
                                 imageBackendName = state.imageBackend.name,
+                                boardReferenceSupported = viewModel.storyboardReferenceSupported(),
                                 onBoardImage = viewModel::enqueueStoryboardImage,
                                 onCancelBoardImage = viewModel::cancelJob,
                                 onAnimateCase = { path, shot ->

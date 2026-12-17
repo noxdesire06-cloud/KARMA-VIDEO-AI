@@ -34,8 +34,10 @@ internal fun KarmaBoardPanel(
     shot: ClipShot,
     jobs: List<GenerationJob>,
     busy: Boolean,
-    onGenerate: (String) -> String?,
+    referenceSupported: Boolean,
+    onGenerate: (String, String?) -> String?,
     onCancel: (String) -> Unit,
+    onMontage: (List<Uri>) -> Unit,
     onAnimate: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -53,6 +55,7 @@ internal fun KarmaBoardPanel(
     }
     var error by remember(key) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var automaticJob by remember(key) { mutableStateOf<String?>(null) }
     val cases = ids.map { id -> jobs.firstOrNull { it.id == id } }
     val paths = cases.map { job ->
         job?.takeIf { it.state == "done" }?.outputPath?.takeIf { File(it).isFile }
@@ -64,16 +67,46 @@ internal fun KarmaBoardPanel(
         ids = ids.toMutableList().apply { set(index, id) }
         prefs.edit().putString(key, ids.joinToString("|")).apply()
     }
-    fun generate(index: Int): Boolean {
+    fun generate(index: Int): String? {
         error = null
-        val id = onGenerate(shot.poses[index] +
-            " Une seule illustration indépendante, pas de cases multiples, pas de texte, pas de bordure.")
+        val reference = if (index > 0 && referenceSupported) paths[0] else null
+        if (index > 0 && referenceSupported && reference == null) {
+            error = "Génère d’abord la première case pour conserver le personnage."
+            return null
+        }
+        val instruction = if (reference != null)
+            " À partir de l’image de référence, conserve exactement le visage, les vêtements, le décor et l’éclairage. Modifie uniquement la pose et le geste demandés."
+            else ""
+        val id = onGenerate(shot.poses[index] + instruction +
+            " Une seule illustration indépendante, pas de cases multiples, pas de texte, pas de bordure.", reference)
         if (id == null) {
-            error = "Le moteur d’images local n’est pas prêt. Vérifie le modèle sélectionné et ses réglages dans Créer une image."
-            return false
+            error = "La génération a été refusée. Vérifie le modèle d’images local et ses réglages."
+            return null
         }
         setId(index, id)
-        return true
+        return id
+    }
+
+    // Wait for the actual result, not a timer or a filename guess. In reference mode
+    // cases 2 and 3 use the first successful image, avoiding cumulative visual drift.
+    LaunchedEffect(automaticJob, jobs, busy) {
+        val current = automaticJob ?: return@LaunchedEffect
+        val job = jobs.firstOrNull { it.id == current } ?: return@LaunchedEffect
+        when (job.state) {
+            "done" -> if (!busy) {
+                if (job.outputPath?.let { File(it).isFile } != true) {
+                    automaticJob = null
+                    error = "Le moteur a terminé sans image lisible. Vérifie le résultat avant de reprendre."
+                } else {
+                    val next = paths.indexOfFirst { it == null }
+                    automaticJob = if (next >= 0) generate(next) else null
+                }
+            }
+            "failed", "cancelled" -> {
+                automaticJob = null
+                error = job.error ?: "Génération arrêtée ; complète les cases restantes."
+            }
+        }
     }
 
     var exportPaths by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -93,19 +126,22 @@ internal fun KarmaBoardPanel(
     }
 
     Text("Planche illustrée · $complete/3 cases", style = MaterialTheme.typography.titleMedium)
+    Text(if (referenceSupported) "Continuité visuelle : la première case sert de référence aux suivantes."
+        else "Ce modèle crée les cases indépendamment. Un modèle Qwen compatible édition permet de reprendre la première image.",
+        style = MaterialTheme.typography.bodySmall)
     Button(
         onClick = {
-            for (index in 0..2) {
-                if (paths[index] == null && !generate(index)) break
-            }
+            val next = paths.indexOfFirst { it == null }
+            if (next >= 0) automaticJob = generate(next)
         },
-        enabled = !busy && !pending && complete < 3,
+        enabled = !busy && !pending && automaticJob == null && complete < 3,
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(if (complete == 0) "Générer la planche automatiquement" else "Compléter les cases manquantes")
     }
-    if (pending) OutlinedButton(
+    if (pending || automaticJob != null) OutlinedButton(
         onClick = {
+            automaticJob = null
             cases.filterNotNull().filter { it.state in setOf("queued", "running") }.forEach { onCancel(it.id) }
         }, modifier = Modifier.fillMaxWidth()
     ) { Text("Arrêter cette planche") }
@@ -130,12 +166,17 @@ internal fun KarmaBoardPanel(
                     }
                     Text(status, style = MaterialTheme.typography.bodyMedium)
                     if (job?.state == "running") LinearProgressIndicator(Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = { generate(index) }, enabled = !busy && !pending,
+                    OutlinedButton(onClick = { generate(index) }, enabled = !busy && !pending && automaticJob == null &&
+                        (index == 0 || !referenceSupported || paths[0] != null),
                         modifier = Modifier.fillMaxWidth()) { Text("Générer cette case") }
                 }
             }
         }
     }
+    if (complete == 3) OutlinedButton(
+        onClick = { onMontage(paths.filterNotNull().map { Uri.fromFile(File(it)) }) },
+        enabled = !busy && !saving, modifier = Modifier.fillMaxWidth()
+    ) { Text("Monter les 3 cases dans l’ordre") }
     if (complete == 3) OutlinedButton(
         onClick = {
             exportPaths = paths.filterNotNull()

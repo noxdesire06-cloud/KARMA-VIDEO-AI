@@ -40,7 +40,8 @@ private fun parseAccents(values: String?): LongArray =
 internal fun KarmaSongPanel(
     onImage: (String) -> Unit, onMotion: (ClipShot) -> Unit,
     onConfigureImages: () -> Unit, imageBackendName: String,
-    onBoardImage: (String) -> String?, onCancelBoardImage: (String) -> Unit,
+    boardReferenceSupported: Boolean,
+    onBoardImage: (String, String?) -> String?, onCancelBoardImage: (String) -> Unit,
     onAnimateCase: (String, ClipShot) -> Unit,
     jobs: List<GenerationJob>, busy: Boolean, generated: List<Uri>
 ) {
@@ -213,7 +214,7 @@ internal fun KarmaSongPanel(
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { expanded = if (expanded == index) null else index }) { Text("Scène ${index + 1} · $range") }
                 if (expanded == index) {
-                    KarmaBoardPanel(shot, jobs, busy, onBoardImage, onCancelBoardImage) { path ->
+                    KarmaBoardPanel(shot, jobs, busy, boardReferenceSupported, onBoardImage, onCancelBoardImage, ::assembleImages) { path ->
                         onAnimateCase(path, shot)
                     }
                     Text(shot.image)
