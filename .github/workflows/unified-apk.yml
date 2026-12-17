@@ -2,7 +2,12 @@ name: Unified experimental APK
 on:
   push:
     branches: [karma/unified-android-video]
-    paths: ['.github/workflows/unified-apk.yml']
+    paths:
+      - '.github/workflows/unified-apk.yml'
+      - 'scripts/integrate_unified_worker.py'
+      - 'scripts/integrate_omni.py'
+      - 'native-ui/**'
+      - 'patches/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -81,6 +86,7 @@ jobs:
       - name: Verify and package
         run: |
           APK=native/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
           package=${KARMA_APPLICATION_ID:-ai.karma.video}
