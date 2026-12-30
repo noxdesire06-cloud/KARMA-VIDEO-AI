@@ -1,0 +1,43 @@
+name: KARMA VIDEO ENGINE V2 — tests et APK
+
+on:
+  push:
+    branches: ["karma/video-engine-v2", "main"]
+    paths: ["video-engine-v2/**", ".github/workflows/video-engine-v2.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Tests core Python
+        working-directory: video-engine-v2/core
+        run: python3 -m unittest discover -s tests -v
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Tests unitaires + APK debug
+        working-directory: video-engine-v2/android
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Publier l'APK en artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: karma-video-engine-v2-apk
+          path: video-engine-v2/android/app/build/outputs/apk/debug/app-debug.apk
